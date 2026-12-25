@@ -1,0 +1,114 @@
+"""Shared test helpers. The real Home Assistant is used, no stubs."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.iqhome.engine import Engine, PersonSignals, Signals
+from custom_components.iqhome.models import Configuration
+
+TZ = ZoneInfo("Europe/Berlin")
+
+CONFIG = {
+    "persons": [
+        {"id": "anna", "name": "Anna"},
+        {"id": "ben", "name": "Ben"},
+    ],
+    "children": [{"id": "kim", "name": "Kim"}],
+    "night": {
+        "bed_sensors": ["binary_sensor.bett"],
+        "quiet_sensors": ["binary_sensor.wohnzimmer"],
+        "wake_sensors": ["binary_sensor.treppe"],
+    },
+}
+
+
+@pytest.fixture(autouse=True)
+def _custom_integrations(enable_custom_integrations):
+    yield
+
+
+class House:
+    """Plays a day minute by minute, like the runtime does."""
+
+    def __init__(self, start: str = "2026-01-10 12:00", config: dict | None = None) -> None:
+        self.engine = Engine(Configuration.from_dict(config or CONFIG))
+        self.now = datetime.fromisoformat(start).replace(tzinfo=TZ)
+        self.signals = Signals(
+            persons={"anna": PersonSignals(True, None, 0), "ben": PersonSignals(True, None, 0)},
+            bed={"binary_sensor.bett": False},
+            quiet={"binary_sensor.wohnzimmer": False},
+            wake={"binary_sensor.treppe": False},
+            guest=False,
+            children={"kim": False},
+        )
+        self.events = []
+        self.step()
+
+    @property
+    def state(self) -> str:
+        return self.engine.memory.house
+
+    def step(self):
+        events = self.engine.evaluate(self.signals, self.now)
+        self.events += [(self.now, event) for event in events]
+        return events
+
+    def run(self, minutes: float) -> None:
+        """Let time pass, one evaluation per minute."""
+        end = self.now + timedelta(minutes=minutes)
+        while self.now < end:
+            self.now = min(end, self.now + timedelta(minutes=1))
+            self.step()
+
+    def until(self, clock: str) -> None:
+        hour, minute = map(int, clock.split(":"))
+        target = self.now.replace(hour=hour, minute=minute, second=0)
+        if target <= self.now:
+            target += timedelta(days=1)
+        self.run((target - self.now).total_seconds() / 60)
+
+    def person(self, person_id: str, wifi: bool | None, km: float | None, router=None) -> None:
+        self.signals.persons[person_id] = PersonSignals(
+            wifi, router, None if km is None else km * 1000
+        )
+        self.step()
+
+    def everybody(self, wifi: bool | None, km: float | None) -> None:
+        for person_id in ("anna", "ben"):
+            self.person(person_id, wifi, km)
+
+    def motion(self, where: str, seconds: int = 60) -> None:
+        sensors = getattr(self.signals, where)
+        entity = next(iter(sensors))
+        sensors[entity] = True
+        self.step()
+        self.now += timedelta(seconds=seconds)
+        sensors[entity] = False
+        self.step()
+
+    def sensors_lost(self) -> None:
+        """Right after a restart many sensors are "unavailable" for a while."""
+        for where in ("bed", "quiet", "wake"):
+            setattr(self.signals, where, dict.fromkeys(getattr(self.signals, where)))
+        self.step()
+
+    def sensors_back(self, on: bool = False) -> None:
+        for where in ("bed", "quiet", "wake"):
+            setattr(self.signals, where, dict.fromkeys(getattr(self.signals, where), on))
+        self.step()
+
+    def restart(self) -> None:
+        """Home Assistant starts again: only the memory is left."""
+        self.engine = Engine(self.engine.config, self.engine.memory)
+
+    def texts(self, kind: str) -> list[str]:
+        return [event.text for _, event in self.events if event.kind == kind]
+
+
+@pytest.fixture
+def house() -> House:
+    return House()

@@ -1,0 +1,60 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "IQHome einrichten",
+        "description": "IQHome erkennt, wer da ist und in welchem Zustand das Haus ist. Diese Version liest nur mit: Sie schreibt auf, was sie tun würde, und schaltet nichts."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "IQHome ist bereits eingerichtet."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "house": {
+        "name": "Haus",
+        "state": {
+          "zu_hause": "Zu Hause",
+          "abwesend": "Abwesend",
+          "nacht": "Nacht",
+          "urlaub": "Urlaub"
+        }
+      }
+    }
+  },
+  "services": {
+    "good_night": {
+      "name": "Gute Nacht",
+      "description": "Sagt IQHome, dass alle im Bett sind. Es wird nichts geschaltet."
+    },
+    "good_morning": {
+      "name": "Aufgestanden",
+      "description": "Sagt IQHome, dass jemand aufgestanden ist. Es wird nichts geschaltet."
+    },
+    "set_guest": {
+      "name": "Besuch setzen",
+      "description": "Solange Besuch da ist, gilt das Haus nie als leer.",
+      "fields": {
+        "present": {
+          "name": "Besuch ist da",
+          "description": "An, wenn Besuch da ist."
+        }
+      }
+    },
+    "set_vacation": {
+      "name": "Urlaub setzen",
+      "description": "Trägt einen Urlaub ein. Er beginnt, sobald alle weg sind.",
+      "fields": {
+        "active": {
+          "name": "Urlaub",
+          "description": "An, um Urlaub einzutragen, aus, um ihn zu beenden."
+        },
+        "until": {
+          "name": "Rückkehr",
+          "description": "Tag der Rückkehr. Ohne Datum endet der Urlaub, wenn der Erste heimkommt."
+        }
+      }
+    }
+  }
+}

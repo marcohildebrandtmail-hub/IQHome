@@ -1,0 +1,19 @@
+good_night:
+good_morning:
+set_guest:
+  fields:
+    present:
+      required: true
+      default: true
+      selector:
+        boolean:
+set_vacation:
+  fields:
+    active:
+      required: true
+      default: true
+      selector:
+        boolean:
+    until:
+      selector:
+        date:
