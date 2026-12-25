@@ -1,0 +1,41 @@
+name: Validate IQHome
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python -m pip install ruff pytest-homeassistant-custom-component
+      # The page and its helpers in exactly the versions this Home Assistant expects.
+      - run: |
+          constraints=$(python -c "import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / 'package_constraints.txt')")
+          python -m pip install -c "$constraints" home-assistant-frontend hassil home-assistant-intents habluetooth
+      - run: python -m ruff check .
+      - run: python -m pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: for f in custom_components/iqhome/frontend/*.js; do node --check "$f" || exit 1; done
+      - run: node --test tests/frontend/*.test.mjs
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hacs/action@main
+        with:
+          category: integration
+          # Description and topics are repository settings, not part of the code.
+          ignore: brands description topics

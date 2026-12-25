@@ -1,0 +1,114 @@
+"""IQHome: knows who is there and which state the house is in.
+
+Version 0.x only reads along. It shows and logs what it would do, and switches nothing.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import voluptuous as vol
+from homeassistant.components import frontend, panel_custom
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+
+from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, VERSION
+from .runtime import IQHomeRuntime
+from .store import IQHomeStore
+from .websocket_api import get_runtime, register
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+STATIC_URL = f"/{DOMAIN}_static"
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    hass.data.setdefault(DOMAIN, {})
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(STATIC_URL, str(Path(__file__).parent / "frontend"), False)]
+    )
+    register(hass)
+    _register_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    runtime = IQHomeRuntime(hass, entry)
+    await runtime.start()
+    entry.runtime_data = runtime
+    hass.data[DOMAIN]["runtime"] = runtime
+    panel_registered = False
+    try:
+        await panel_custom.async_register_panel(
+            hass,
+            frontend_url_path=DOMAIN,
+            webcomponent_name=PANEL_WEBCOMPONENT,
+            sidebar_title=NAME,
+            sidebar_icon="mdi:home-heart",
+            module_url=f"{STATIC_URL}/iqhome-panel.js?v={VERSION}",
+            require_admin=True,
+            config_panel_domain=DOMAIN,
+        )
+        panel_registered = True
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except Exception:
+        if panel_registered:
+            frontend.async_remove_panel(hass, DOMAIN)
+        await runtime.stop()
+        hass.data[DOMAIN].pop("runtime", None)
+        raise
+    runtime.publish()
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    await entry.runtime_data.stop()
+    frontend.async_remove_panel(hass, DOMAIN)
+    hass.data[DOMAIN].pop("runtime", None)
+    return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await IQHomeStore(hass).async_remove()
+
+
+@callback
+def _register_services(hass: HomeAssistant) -> None:
+    """The buttons of the start page, usable in automations and dashboards.
+
+    They only change what IQHome thinks. No device is switched.
+    """
+
+    @callback
+    def handle(call: ServiceCall) -> None:
+        try:
+            runtime = get_runtime(hass)
+            if call.service == "good_night":
+                runtime.good_night()
+            elif call.service == "good_morning":
+                runtime.good_morning()
+            elif call.service == "set_guest":
+                runtime.set_guest(call.data["present"])
+            else:
+                until: date | None = call.data.get("until")
+                runtime.set_vacation(call.data["active"], until.isoformat() if until else "")
+        except (ValueError, HomeAssistantError) as err:
+            raise ServiceValidationError(str(err)) from err
+
+    empty = vol.Schema({})
+    hass.services.async_register(DOMAIN, "good_night", handle, schema=empty)
+    hass.services.async_register(DOMAIN, "good_morning", handle, schema=empty)
+    hass.services.async_register(
+        DOMAIN, "set_guest", handle, schema=vol.Schema({vol.Required("present"): cv.boolean})
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "set_vacation",
+        handle,
+        schema=vol.Schema({vol.Required("active"): cv.boolean, vol.Optional("until"): cv.date}),
+    )

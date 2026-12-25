@@ -1,0 +1,123 @@
+"""WebSocket API for the IQHome panel."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import wraps
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+from .const import DOMAIN, SIGNAL_UPDATE
+from .journal import KINDS
+from .runtime import IQHomeRuntime
+
+Connection = websocket_api.ActiveConnection
+
+
+def get_runtime(hass: HomeAssistant) -> IQHomeRuntime:
+    runtime = hass.data.get(DOMAIN, {}).get("runtime")
+    if runtime is None or runtime.stopped:
+        raise HomeAssistantError("IQHome ist nicht geladen")
+    return runtime
+
+
+def register(hass: HomeAssistant) -> None:
+    for handler in (ws_subscribe, ws_save_config, ws_button, ws_log):
+        websocket_api.async_register_command(hass, handler)
+
+
+def _answers_errors(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Send a readable message to the page instead of „Unknown error“."""
+
+    @wraps(func)
+    async def wrapper(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
+        try:
+            await func(hass, connection, msg)
+        except (ValueError, HomeAssistantError) as err:
+            connection.send_error(msg["id"], "iqhome_error", str(err))
+
+    return wrapper
+
+
+@websocket_api.websocket_command({vol.Required("type"): "iqhome/subscribe"})
+@websocket_api.require_admin
+@callback
+def ws_subscribe(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
+    """Not tied to one runtime: the page stays alive when IQHome is reloaded."""
+    try:
+        get_runtime(hass)
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "not_loaded", str(err))
+        return
+
+    @callback
+    def push() -> None:
+        runtime = hass.data.get(DOMAIN, {}).get("runtime")
+        if runtime is not None and not runtime.stopped:
+            connection.send_message(websocket_api.event_message(msg["id"], runtime.snapshot()))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_UPDATE, push)
+    connection.send_result(msg["id"])
+    push()
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "iqhome/config/save",
+        vol.Required("config"): dict,
+        vol.Optional("revision"): int,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_answers_errors
+async def ws_save_config(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
+    runtime = get_runtime(hass)
+    await runtime.save_config(msg["config"], msg.get("revision"))
+    connection.send_result(msg["id"], runtime.snapshot())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "iqhome/button",
+        vol.Required("button"): vol.In(("good_night", "good_morning", "guest", "vacation")),
+        vol.Optional("on", default=True): bool,
+        vol.Optional("until", default=""): str,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_answers_errors
+async def ws_button(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
+    runtime = get_runtime(hass)
+    button = msg["button"]
+    if button == "good_night":
+        runtime.good_night()
+    elif button == "good_morning":
+        runtime.good_morning()
+    elif button == "guest":
+        runtime.set_guest(msg["on"])
+    else:
+        runtime.set_vacation(msg["on"], msg["until"])
+    connection.send_result(msg["id"], runtime.snapshot())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "iqhome/log",
+        vol.Optional("limit", default=100): vol.All(int, vol.Range(min=1, max=500)),
+        vol.Optional("before"): int,
+        vol.Optional("kinds"): [vol.In(KINDS)],
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_answers_errors
+async def ws_log(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
+    entries = get_runtime(hass).journal.latest(msg["limit"], msg.get("before"), msg.get("kinds"))
+    connection.send_result(msg["id"], {"entries": entries})
