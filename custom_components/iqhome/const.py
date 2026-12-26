@@ -2,7 +2,7 @@
 
 DOMAIN = "iqhome"
 NAME = "IQHome"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PANEL_WEBCOMPONENT = f"iqhome-panel-{VERSION.replace('.', '-')}"
 STORAGE_VERSION = 1
 # Sent to every open page when something it shows has changed.
@@ -27,3 +27,21 @@ HOUSE_STATE_NAMES = {
 PRESENT = "da"
 GONE = "weg"
 UNKNOWN = "unbekannt"
+
+# Where exactly somebody is. The first three count as "da", the next two as "weg".
+IN_HOUSE = "im_haus"
+AT_HOUSE = "am_haus"
+NEARBY = "in_der_naehe"
+COMING = "kommt_heim"
+FAR = "unterwegs"
+PLACE_NAMES = {
+    IN_HOUSE: "im Haus",
+    AT_HOUSE: "draußen am Haus",
+    NEARBY: "in der Nähe",
+    COMING: "gleich da",
+    FAR: "unterwegs",
+    UNKNOWN: "unbekannt",
+}
+STATE_OF_PLACE = {
+    IN_HOUSE: PRESENT, AT_HOUSE: PRESENT, NEARBY: PRESENT, COMING: GONE, FAR: GONE,
+}

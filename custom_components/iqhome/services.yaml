@@ -7,6 +7,9 @@ set_guest:
       default: true
       selector:
         boolean:
+    until:
+      selector:
+        date:
 set_vacation:
   fields:
     active:

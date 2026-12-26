@@ -3,120 +3,16 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
 
 import pytest
 
-from custom_components.iqhome.const import AWAY, GONE, HOME, NIGHT, PRESENT, UNKNOWN, VACATION
+from custom_components.iqhome.const import AWAY, HOME, NIGHT, PRESENT, UNKNOWN, VACATION
 from custom_components.iqhome.engine import Engine, Memory, in_window
 
 from .conftest import CONFIG, House
 
 
-def test_leaving_needs_time_and_distance(house):
-    house.everybody(False, 0.1)
-    house.run(30)
-    assert house.state == HOME  # no WLAN, but still in the garden
-    house.everybody(False, 0.8)
-    assert house.state == AWAY
-    assert house.engine.memory.house_why == "Anna und Ben sind weg"
-
-
-def test_short_wifi_loss_far_away_waits_two_minutes(house):
-    house.everybody(False, 3)
-    assert house.state == HOME
-    house.run(1)
-    assert house.state == HOME
-    house.run(1)
-    assert house.state == AWAY
-
-
-def test_one_person_at_home_keeps_the_house(house):
-    house.person("anna", False, 12)
-    house.run(60)
-    assert house.engine.memory.persons["anna"].state == GONE
-    assert house.state == HOME
-
-
-def test_same_wifi_name_far_away_does_not_open_the_house(house):
-    """A hotspot with the name of the home WLAN, 22 km away."""
-    house.everybody(False, 22.5)
-    house.run(5)
-    assert house.state == AWAY
-    house.person("ben", True, 22.5)
-    house.run(4)
-    assert house.state == AWAY
-    assert house.engine.memory.persons["ben"].state == GONE
-    assert house.texts("conflict") == ["Ben: Zeichen widersprechen sich, bleibt weg"]
-    # Straight into another WLAN: nothing to undo, nothing got stuck.
-    house.person("ben", False, 22.5)
-    house.run(200)
-    assert house.state == AWAY
-    assert len(house.texts("conflict")) == 1
-
-
-def test_wrong_home_heals_itself(house):
-    """Nobody saw the moment of leaving, e.g. because Home Assistant was restarting."""
-    memory = Memory.from_dict(json.loads(json.dumps(house.engine.memory.to_dict())))
-    house.engine = Engine(house.engine.config, memory)
-    house.everybody(False, 22.5)
-    house.run(3)
-    assert house.state == AWAY
-
-
-def test_phone_position_arrives_later_than_wifi(house):
-    house.everybody(False, 8)
-    house.run(5)
-    house.person("anna", True, 6)  # position is old
-    assert house.state == AWAY
-    house.now += timedelta(seconds=40)
-    house.person("anna", True, 0.05)
-    assert house.state == HOME
-    assert house.engine.memory.house_why == "Anna ist wieder da"
-    assert house.texts("conflict") == []  # a short difference is normal
-
-
-def test_coming_home_before_the_wifi_connects():
-    """Phones often need some minutes for the WLAN. The rule for that is off by default."""
-    house = House()
-    house.everybody(False, 8)
-    house.run(5)
-    house.person("anna", False, 0)
-    house.run(4)
-    assert house.state == AWAY
-
-    house = House(config={**CONFIG, "rules": {"arrival_radius_m": 200}})
-    house.everybody(False, 8)
-    house.run(5)
-    house.person("anna", False, 0.3)
-    assert house.state == AWAY
-    house.person("anna", False, 0)
-    assert house.state == HOME
-    house.run(30)  # the WLAN never connects: that changes nothing
-    assert house.state == HOME
-    house.person("anna", False, 0.8)
-    house.run(3)
-    assert house.state == AWAY
-
-
-def test_foreign_router_beats_the_arrival_radius():
-    house = House(config={**CONFIG, "rules": {"arrival_radius_m": 200}})
-    house.everybody(False, 8)
-    house.run(5)
-    house.person("anna", True, 0.1, router=False)
-    assert house.state == AWAY
-
-
-def test_router_decides_when_known(house):
-    house.everybody(False, 8)
-    house.run(5)
-    house.person("anna", True, 8, router=False)
-    assert house.state == AWAY
-    house.person("anna", True, 8, router=True)
-    assert house.state == HOME
-
-
-@pytest.mark.parametrize(("wifi", "km"), [(None, 30), (False, None), (True, None), (None, None)])
+@pytest.mark.parametrize(("wifi", "km"), [(False, None), (True, None), (None, None)])
 def test_missing_signals_change_nothing(house, wifi, km):
     house.everybody(wifi, km)
     house.run(60)
@@ -150,17 +46,6 @@ def test_guest_keeps_the_house_occupied(house):
     house.signals.guest = None  # sensor lost: nothing changes
     house.run(5)
     assert house.state == AWAY
-
-
-def test_guest_by_button_reminds_once_a_day(house):
-    house.engine.set_guest(True)
-    house.until("23:00")
-    assert len(house.texts("reminder")) == 1
-    house.until("23:00")
-    assert len(house.texts("reminder")) == 2
-    house.engine.set_guest(False)
-    house.step()
-    assert house.texts("guest") == ["Besuch ist da", "Besuch ist weg"]
 
 
 # ---------------------------------------------------------------------- night

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.iqhome.engine import Engine, PersonSignals, Signals
+from custom_components.iqhome.engine import Engine, Signals
 from custom_components.iqhome.models import Configuration
+from custom_components.iqhome.presence import NAME, NONE, ROUTER, PersonSignals
 
 TZ = ZoneInfo("Europe/Berlin")
 
@@ -24,6 +26,17 @@ CONFIG = {
         "wake_sensors": ["binary_sensor.treppe"],
     },
 }
+DOOR, CAMERA, INSIDE = "binary_sensor.tuer", "binary_sensor.kamera", "binary_sensor.flur"
+# The same home with everything that helps to see people coming and going.
+SMART = {
+    **CONFIG,
+    "guests": [{"id": "gast", "name": "Gast"}],
+    "cars": [
+        {"id": "rot", "name": "Rotes Auto", "drivers": ["anna"]},
+        {"id": "blau", "name": "Blaues Auto", "drivers": ["ben"]},
+    ],
+    "house": {"doors": [DOOR], "cameras": [CAMERA], "motion": [INSIDE]},
+}
 
 
 @pytest.fixture(autouse=True)
@@ -32,20 +45,27 @@ def _custom_integrations(enable_custom_integrations):
 
 
 class House:
-    """Plays a day minute by minute, like the runtime does."""
+    """Plays a day step by step, like the runtime does."""
 
     def __init__(self, start: str = "2026-01-10 12:00", config: dict | None = None) -> None:
         self.engine = Engine(Configuration.from_dict(config or CONFIG))
         self.now = datetime.fromisoformat(start).replace(tzinfo=TZ)
         self.signals = Signals(
-            persons={"anna": PersonSignals(True, None, 0), "ben": PersonSignals(True, None, 0)},
+            persons={},
             bed={"binary_sensor.bett": False},
             quiet={"binary_sensor.wohnzimmer": False},
             wake={"binary_sensor.treppe": False},
             guest=False,
             children={"kim": False},
+            doors={DOOR: False},
+            cameras={CAMERA: False},
+            inside={INSIDE: False},
+            cars={"rot": False, "blau": False},
+            names={DOOR: "Haustür", CAMERA: "Kamera Einfahrt"},
         )
         self.events = []
+        for person_id in ("anna", "ben"):
+            self.phone(person_id, NAME, 5, step=False)
         self.step()
 
     @property
@@ -57,12 +77,15 @@ class House:
         self.events += [(self.now, event) for event in events]
         return events
 
-    def run(self, minutes: float) -> None:
+    def run(self, minutes: float, every: float = 1) -> None:
         """Let time pass, one evaluation per minute."""
         end = self.now + timedelta(minutes=minutes)
         while self.now < end:
-            self.now = min(end, self.now + timedelta(minutes=1))
+            self.now = min(end, self.now + timedelta(minutes=every))
             self.step()
+
+    def wait(self, seconds: float) -> None:
+        self.run(seconds / 60, every=0.25)
 
     def until(self, clock: str) -> None:
         hour, minute = map(int, clock.split(":"))
@@ -71,10 +94,43 @@ class House:
             target += timedelta(days=1)
         self.run((target - self.now).total_seconds() / 60)
 
-    def person(self, person_id: str, wifi: bool | None, km: float | None, router=None) -> None:
+    def phone(
+        self, person_id: str, network: str | None, meters: float | None, step: bool = True, **more
+    ) -> None:
+        """What the phone reports right now, with a new position."""
         self.signals.persons[person_id] = PersonSignals(
-            wifi, router, None if km is None else km * 1000
+            network=network,
+            distance_m=meters,
+            exact=meters is not None,
+            position_at=None if meters is None else self.now.timestamp(),
+            has_position=True,
+            **more,
         )
+        if step:
+            self.step()
+
+    def change(self, person_id: str, **changes) -> None:
+        """Only this changes, the position stays the old one."""
+        self.now += timedelta(seconds=1)
+        self.signals.persons[person_id] = replace(self.signals.persons[person_id], **changes)
+        self.step()
+
+    def person(self, person_id: str, wifi: bool | None, km: float | None, router=None) -> None:
+        network = ROUTER if router else {True: NAME, False: NONE, None: None}[wifi]
+        self.phone(person_id, network, None if km is None else km * 1000)
+
+    def state_of(self, person_id: str) -> str:
+        return self.engine.memory.persons[person_id].state
+
+    def place_of(self, person_id: str) -> str:
+        return self.engine.memory.persons[person_id].place
+
+    def pulse(self, where: str, entity: str, seconds: int = 20) -> None:
+        """A door opens and closes, a camera or a motion sensor sees somebody."""
+        getattr(self.signals, where)[entity] = True
+        self.step()
+        self.now += timedelta(seconds=seconds)
+        getattr(self.signals, where)[entity] = False
         self.step()
 
     def everybody(self, wifi: bool | None, km: float | None) -> None:
@@ -112,3 +168,8 @@ class House:
 @pytest.fixture
 def house() -> House:
     return House()
+
+
+@pytest.fixture
+def smart() -> House:
+    return House(config=SMART)

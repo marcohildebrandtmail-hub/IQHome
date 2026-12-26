@@ -84,8 +84,11 @@ def _register_services(hass: HomeAssistant) -> None:
     They only change what IQHome thinks. No device is switched.
     """
 
-    @callback
-    def handle(call: ServiceCall) -> None:
+    async def handle(call: ServiceCall) -> None:
+        user_id = call.context.user_id
+        user = await hass.auth.async_get_user(user_id) if user_id else None
+        until: date | None = call.data.get("until")
+        day = until.isoformat() if until else ""
         try:
             runtime = get_runtime(hass)
             if call.service == "good_night":
@@ -93,10 +96,10 @@ def _register_services(hass: HomeAssistant) -> None:
             elif call.service == "good_morning":
                 runtime.good_morning()
             elif call.service == "set_guest":
-                runtime.set_guest(call.data["present"])
+                by = user.name if user and user.name else "eine Automatisierung"
+                runtime.set_guest(call.data["present"], day, by)
             else:
-                until: date | None = call.data.get("until")
-                runtime.set_vacation(call.data["active"], until.isoformat() if until else "")
+                runtime.set_vacation(call.data["active"], day)
         except (ValueError, HomeAssistantError) as err:
             raise ServiceValidationError(str(err)) from err
 
@@ -104,7 +107,10 @@ def _register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "good_night", handle, schema=empty)
     hass.services.async_register(DOMAIN, "good_morning", handle, schema=empty)
     hass.services.async_register(
-        DOMAIN, "set_guest", handle, schema=vol.Schema({vol.Required("present"): cv.boolean})
+        DOMAIN,
+        "set_guest",
+        handle,
+        schema=vol.Schema({vol.Required("present"): cv.boolean, vol.Optional("until"): cv.date}),
     )
     hass.services.async_register(
         DOMAIN,

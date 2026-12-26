@@ -6,9 +6,14 @@ from datetime import timedelta
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import CoreState
+from homeassistant.const import (
+    EVENT_CALL_SERVICE,
+    EVENT_HOMEASSISTANT_STARTED,
+    EVENT_HOMEASSISTANT_STOP,
+)
+from homeassistant.core import Context, CoreState
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -25,11 +30,11 @@ SETTINGS = {
             "id": person,
             "name": person.capitalize(),
             "wifi_entity": f"sensor.{person}_wifi",
-            "wifi_names": ["Heimnetz"],
             "location_entity": f"sensor.{person}_weit",
         }
         for person in ("anna", "ben")
     ],
+    "house": {"wifi_names": ["Heimnetz"], "doors": ["binary_sensor.fenster"]},
     "children": [{"id": "kim", "name": "Kim", "signs": [{"entity_id": "switch.kim"}]}],
     "guest_signs": [{"entity_id": "input_boolean.besuch"}],
     "openings": ["binary_sensor.fenster"],
@@ -130,11 +135,11 @@ async def test_entities(clock, world, entry):
 
 async def test_persons_can_be_renamed_added_and_removed(clock, world, entry):
     runtime = entry.runtime_data
-    persons = [{**SETTINGS["persons"][0], "name": "Anja"}, {"id": "neu", "name": "Neu"}]
+    persons = [{**SETTINGS["persons"][0], "name": "Annika"}, {"id": "neu", "name": "Neu"}]
     await runtime.save_config({**SETTINGS, "persons": persons})
     await world.async_block_till_done()
     anna = world.states.get("binary_sensor.iqhome_anna_da")
-    assert anna.attributes["friendly_name"] == "IQHome Anja da"
+    assert anna.attributes["friendly_name"] == "IQHome Annika da"
     assert world.states.get("binary_sensor.iqhome_neu_da").state == "unknown"
     assert world.states.get("binary_sensor.iqhome_ben_da") is None
     assert er.async_get(world).async_get("binary_sensor.iqhome_ben_da") is None
@@ -180,7 +185,7 @@ async def test_leaving_is_noticed_and_only_written_down(clock, world, entry):
 async def test_devices_come_back_that_were_on_before(clock, world, entry):
     for person in ("anna", "ben"):
         at_home(world, person, False)
-    await clock(3)
+    await clock(2)
     world.states.async_set("light.decke", "off")
     await clock(3)
     assert texts(entry, "check") == []  # everything is off: nothing to report
@@ -210,13 +215,56 @@ async def test_comparison_with_the_old_automations(clock, world, entry):
         at_home(world, person, False)
     await clock(10)
     summary = entry.runtime_data.snapshot()["comparison"]
-    assert summary["differences"][0]["old"] == "zu_hause"
-    assert summary["differences"][0]["new"] == "abwesend"
-    assert 85 < summary["same_percent"] < 100
+    (record,) = summary["records"]
+    assert (record["key"], record["to"], record["old"]) == ("house", "abwesend", None)
+    assert 85 < summary["topics"][0]["same_percent"] < 100
+    # Now the old automations follow and switch the lamp off.
+    context = Context()
+    world.bus.async_fire("automation_triggered", {"name": "Alles aus"}, context=context)
+    world.states.async_set("light.decke", "off", context=context)
     world.states.async_set("input_boolean.da", "off")
     await clock(1)
-    assert entry.runtime_data.snapshot()["comparison"]["differences"][0]["end"]
+    (record,) = entry.runtime_data.snapshot()["comparison"]["records"]
+    assert record["old"] - record["iq"] == pytest.approx(8 * 60, abs=60)
+    ((lamp,),) = (group["items"] for group in record["devices"])
+    assert (lamp["id"], lamp["by"]) == ("light.decke", "Alles aus")
+    assert lamp["ts"] is not None
     assert texts(entry, "old") == ["Bisherige Automatik: Abwesend"]
+
+
+async def test_comparison_of_persons_and_guests(clock, world, entry):
+    world.states.async_set("input_boolean.anna_da", "on")
+    persons = [
+        {**SETTINGS["persons"][0], "old_signs": [{"entity_id": "input_boolean.anna_da"}]},
+        SETTINGS["persons"][1],
+    ]
+    compare = {**SETTINGS["compare"], "guest": [{"entity_id": "input_boolean.besuch"}]}
+    await entry.runtime_data.save_config({**SETTINGS, "persons": persons, "compare": compare})
+    world.states.async_set("input_boolean.anna_da", "off")
+    world.states.async_set("input_boolean.besuch", "on")
+    await clock(1)
+    assert texts(entry, "old") == [
+        "Bisherige Automatik: Anna ist weg", "Bisherige Automatik: Besuch ist da"
+    ]
+    records = entry.runtime_data.snapshot()["comparison"]["records"]
+    assert {item["key"] for item in records} == {"person:anna", "guest"}
+
+
+async def test_real_switching_is_written_down(clock, world, entry):
+    context = Context()
+    world.bus.async_fire("automation_triggered", {"name": "Abends"}, context=context)
+    groups = [
+        {
+            "id": "tv", "name": "Fernseher", "entities": ["switch.tv"],
+            "actions": {"abwesend": "off", "nacht": "off", "urlaub": "off"},
+        }
+    ]
+    world.states.async_set("switch.tv", "on")
+    await entry.runtime_data.save_config({**SETTINGS, "groups": groups})
+    world.states.async_set("switch.tv", "off", context=context)
+    await clock(2)
+    (item,) = (e for e in entry.runtime_data.journal.entries if e["kind"] == "real")
+    assert (item["text"], item["why"]) == ("Fernseher aus (1)", "Abends")
 
 
 async def test_services(clock, world, entry):
@@ -227,7 +275,8 @@ async def test_services(clock, world, entry):
 
     assert await call("good_night") == "nacht"
     assert await call("good_morning") == "zu_hause"
-    await call("set_guest", present=True)
+    await call("set_guest", present=True, until="2026-01-12")
+    assert "eine Automatisierung" in entry.runtime_data.engine.memory.guest_why
     for person in ("anna", "ben"):
         at_home(world, person, False)
     await clock(3)
@@ -280,6 +329,28 @@ async def test_waits_for_home_assistant_to_start(clock, world, entry):
     assert world.states.get("binary_sensor.iqhome_anna_da").state == "off"
 
 
+async def test_a_restored_position_is_not_a_new_one(clock, world, entry):
+    runtime = entry.runtime_data
+    assert runtime.signals.persons["anna"].position_at is not None
+    assert await world.config_entries.async_unload(entry.entry_id)
+    world.set_state(CoreState.starting)
+    assert await world.config_entries.async_setup(entry.entry_id)
+    # The start writes the old position again, that looks like a new one.
+    world.states.async_set("sensor.anna_weit", "0.1", {"unit_of_measurement": "km"})
+    world.set_state(CoreState.running)
+    world.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await world.async_block_till_done()
+    runtime = entry.runtime_data
+    assert runtime.ready
+    seen = runtime.signals.persons["anna"]
+    assert (seen.distance_m, seen.position_at) == (100, None)
+
+    await clock(1)
+    world.states.async_set("sensor.anna_weit", "0.2", {"unit_of_measurement": "km"})
+    await world.async_block_till_done()
+    assert runtime.signals.persons["anna"].position_at is not None
+
+
 async def test_unreadable_memory_does_not_stop_iqhome(clock, world, hass_storage):
     hass_storage["iqhome.state"] = {"version": 1, "data": {"memory": {"house": "nacht"}}}
     hass_storage["iqhome.journal"] = {
@@ -300,7 +371,7 @@ async def test_everything_is_written_before_home_assistant_stops(clock, world, e
     await world.async_block_till_done()
     world.bus.async_fire("homeassistant_final_write")
     await world.async_block_till_done()
-    saved = hass_storage["iqhome.journal"]["data"]["comparison"]["days"]["2026-01-10"]
+    saved = hass_storage["iqhome.journal"]["data"]["comparison"]["days"]["house"]["2026-01-10"]
     assert saved == [1800, 1800]
 
 
@@ -426,15 +497,21 @@ async def test_buttons_and_log_of_the_page(clock, world, entry, page):
     assert answer["result"]["house"]["state"] == "zu_hause"
     answer = await send(type="iqhome/button", button="guest", on=True)
     assert answer["result"]["guest"]["manual"] is True
+    assert "von Hand eingeschaltet (" in answer["result"]["guest"]["why"]
+    answer = await send(type="iqhome/button", button="person", person="anna", on=False)
+    anna = answer["result"]["persons"][0]
+    assert (anna["state"], anna["why"], anna["fixed"]) == ("weg", "von Hand gesagt", True)
+    answer = await send(type="iqhome/button", button="person", person="niemand")
+    assert answer["error"]["message"] == "Diese Person gibt es nicht"
     answer = await send(type="iqhome/button", button="vacation", on=True, until="2026-01-01")
     assert answer["error"]["message"] == "Das Rückkehrdatum muss in der Zukunft liegen"
     answer = await send(type="iqhome/button", button="vacation", on=True, until="2026-02-01")
     assert answer["result"]["vacation"] == {"planned": True, "until": "2026-02-01"}
 
-    answer = await send(type="iqhome/log", kinds=["house"], limit=1)
+    answer = await send(type="iqhome/log", topics=["house"], limit=1)
     assert [e["text"] for e in answer["result"]["entries"]] == ["Haus: Zu Hause"]
     before = answer["result"]["entries"][0]["id"]
-    answer = await send(type="iqhome/log", kinds=["house"], before=before)
+    answer = await send(type="iqhome/log", topics=["house"], before=before)
     assert [e["text"] for e in answer["result"]["entries"]] == ["Haus: Nacht"]
 
 
@@ -443,3 +520,92 @@ async def test_page_is_for_admins_only(clock, world, entry, hass_ws_client, hass
     client = await hass_ws_client(world)
     await client.send_json_auto_id({"type": "iqhome/subscribe"})
     assert (await client.receive_json())["error"]["code"] == "unauthorized"
+
+
+# -------------------------------------------------------------------- phones
+@pytest.fixture
+async def phone(world):
+    """A phone with the app, like the mobile_app integration creates it."""
+    app = MockConfigEntry(domain="mobile_app", data={"webhook_id": "geheim"})
+    app.add_to_hass(world)
+    device = dr.async_get(world).async_get_or_create(
+        config_entry_id=app.entry_id, identifiers={("mobile_app", "geheim")}, name="Annas Handy"
+    )
+    registry = er.async_get(world)
+
+    def sensor(domain: str, key: str, off: bool = False) -> str:
+        return registry.async_get_or_create(
+            domain, "mobile_app", f"geheim_{key}", config_entry=app, device_id=device.id,
+            suggested_object_id=f"handy_{key}",
+            disabled_by=er.RegistryEntryDisabler.INTEGRATION if off else None,
+        ).entity_id
+
+    sensor("device_tracker", "geheim")
+    sensor("sensor", "wifi_connection")
+    sensor("sensor", "wifi_bssid", off=True)
+    sensor("sensor", "bluetooth_connection", off=True)
+    sensor("sensor", "battery_level")
+    return device
+
+
+async def test_sensors_of_a_phone_are_found(clock, world, entry, phone):
+    persons = [{"id": "anna", "name": "Anna", "phones": [phone.id]}]
+    world.states.async_set("sensor.handy_wifi_connection", "Heimnetz")
+    await entry.runtime_data.save_config({**SETTINGS, "persons": persons})
+    snapshot = entry.runtime_data.snapshot()
+    (anna,) = snapshot["persons"]
+    assert anna["phones"] == [
+        {
+            "name": "Annas Handy",
+            "missing": [
+                "WLAN-BSSID (Wi-Fi BSSID)", "Bluetooth-Verbindung (Bluetooth connection)"
+            ],
+        }
+    ]
+    assert snapshot["found"]["phones"] == [{"id": phone.id, "name": "Annas Handy"}]
+    assert "geheim" not in str(snapshot)
+
+    # Switched on in the app later: used without touching the settings.
+    er.async_get(world).async_update_entity("sensor.handy_bluetooth_connection", disabled_by=None)
+    world.states.async_set(
+        "sensor.handy_bluetooth_connection", "1",
+        {"connected_paired_devices": ["AA:BB:CC:DD:EE:FF (Rot)"]},
+    )
+    await clock(1)
+    snapshot = entry.runtime_data.snapshot()
+    assert snapshot["persons"][0]["phones"][0]["missing"] == ["WLAN-BSSID (Wi-Fi BSSID)"]
+    assert snapshot["found"]["bluetooth"] == ["Rot"]
+
+
+async def test_settings_of_the_first_version_find_the_phone(clock, world, entry, phone):
+    """A position was chosen as WLAN by mistake. The phone behind it knows better."""
+    world.states.async_set("sensor.handy_wifi_connection", "Heimnetz")
+    world.states.async_set(
+        "device_tracker.handy_geheim", "home", {"source_type": "gps", "latitude": 1.0}
+    )
+    persons = [{"id": "anna", "name": "Anna", "wifi_entity": "device_tracker.handy_geheim"}]
+    await entry.runtime_data.save_config({**SETTINGS, "persons": persons})
+    (first, second) = entry.runtime_data.sources["anna"].phones
+    assert (first.wifi, first.location) == (
+        "sensor.handy_wifi_connection", "device_tracker.handy_geheim"
+    )
+    assert (second.wifi, second.location) == ("", "device_tracker.handy_geheim")
+
+
+async def test_visitor_is_found_by_the_address_in_the_network(clock, world, entry):
+    guests = [{"id": "gast", "name": "Gast", "macs": ["AA:BB:CC:00:11:22"]}]
+    await entry.runtime_data.save_config({**SETTINGS, "guests": guests})
+    assert world.states.get("binary_sensor.iqhome_gast_da").state == "unknown"
+    world.states.async_set(
+        "device_tracker.handy_12", "home", {"mac": "AA:BB:CC:00:11:22", "host_name": "handy-12"}
+    )
+    await clock(6)  # looks for new devices every five minutes
+    assert world.states.get("binary_sensor.iqhome_gast_da").state == "on"
+    snapshot = entry.runtime_data.snapshot()
+    assert snapshot["guest"]["why"] == "Gast ist da"
+    assert snapshot["found"]["network"] == [
+        {
+            "mac": "aa:bb:cc:00:11:22", "entity_id": "device_tracker.handy_12",
+            "name": "handy-12", "home": True,
+        }
+    ]

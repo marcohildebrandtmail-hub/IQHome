@@ -1,8 +1,8 @@
-/* IQHome 0.1.0 · Geräte: what goes off when, and how it comes back */
-import { box, entityList, field, selectField } from "./iqhome-form.js?v=0.1.0";
+/* IQHome 0.2.0 · Geräte: what goes off when, and how it comes back */
+import { box, entityList, field, selectField } from "./iqhome-form.js?v=0.2.0";
 import {
   ACTIONS, DEVICE_DOMAINS, PLANNED, RETURNS, escapeHtml, icon, options, stateText, unassigned,
-} from "./iqhome-utils.js?v=0.1.0";
+} from "./iqhome-utils.js?v=0.2.0";
 
 const SHOWN = 30;
 

@@ -1,12 +1,12 @@
-/* IQHome 0.1.0 · building blocks for Geräte and Regeln.
+/* IQHome 0.2.0 · building blocks for Geräte and Regeln.
  *
  * Every field knows its place in the draft (data-path="rules.away_minutes"). One set of
  * listeners serves all of them. Typing changes only the draft, adding and removing draws
  * the page again. */
 import {
-  TESTS, escapeHtml, getPath, icon, nameOf, newId, options, removePath,
+  TESTS, escapeHtml, getPath, icon, nameOf, newCar, newId, newPerson, options, removePath,
   searchEntities, setPath, stateText,
-} from "./iqhome-utils.js?v=0.1.0";
+} from "./iqhome-utils.js?v=0.2.0";
 
 export function field(label, path, value, { type = "text", hint = "", attrs = "" } = {}) {
   return `<label class="field">${escapeHtml(label)}
@@ -70,6 +70,32 @@ export function signList(panel, path, placeholder, { persons = false } = {}) {
   return `${rows.join("")}${picker(panel, path, "sign", [], placeholder)}`;
 }
 
+/** Something IQHome found itself, e.g. the phones with the app. `found`: [{ id, name }] */
+export function chooseFrom(panel, path, found, placeholder, { nothing = "Nichts gefunden", note = () => "" } = {}) {
+  const chosen = getPath(panel._draft, path);
+  const names = Object.fromEntries(found.map((item) => [item.id, item.name]));
+  const rows = chosen.map((id, index) => `<div class="entity"><span>${escapeHtml(names[id] || id)}<small>${note(id) || (names[id] && names[id] !== id ? escapeHtml(id) : "")}</small></span>
+    ${removeButton(`${path}.${index}`, names[id] || id)}</div>`);
+  const left = found.filter((item) => !chosen.includes(item.id));
+  return `<div class="entities">${rows.join("")}</div>
+    <select data-choose="${escapeHtml(path)}" aria-label="${escapeHtml(placeholder)}" ${left.length ? "" : "disabled"}>
+      ${options({ "": left.length ? placeholder : chosen.length ? "Alles ausgewählt" : nothing, ...Object.fromEntries(left.map((item) => [item.id, item.name])) }, "")}</select>`;
+}
+
+/** Tick who belongs to it, e.g. the drivers of a car. */
+export function members(panel, path, people) {
+  const chosen = getPath(panel._draft, path);
+  return `<div class="checks">${people.map((person) =>
+    `<label class="check"><input type="checkbox" data-member="${escapeHtml(path)}" value="${escapeHtml(person.id)}" ${chosen.includes(person.id) ? "checked" : ""}> ${escapeHtml(person.name || "ohne Namen")}</label>`).join("")}</div>`;
+}
+
+/** A small box inside a box for what most people never need. */
+export function more(panel, key, title, body) {
+  const open = panel._open.has(key);
+  return `<details class="more" data-box="${escapeHtml(key)}" ${open ? "open" : ""}><summary>${icon("mdi:chevron-down")} ${escapeHtml(title)}</summary>
+    <div>${open ? body() : ""}</div></details>`;
+}
+
 export function box(panel, key, { icon: name, title, meta, body }) {
   return `<details class="box" data-box="${escapeHtml(key)}" ${panel._open.has(key) ? "open" : ""}>
     <summary><span class="box-icon">${icon(name)}</span>
@@ -119,7 +145,9 @@ function readField(el) {
 }
 
 const NEW = {
-  persons: () => ({ id: newId(), name: "", wifi_entity: "", wifi_names: [], router_entity: "", router_ids: [], location_entity: "" }),
+  persons: newPerson,
+  guests: newPerson,
+  cars: newCar,
   children: () => ({ id: newId(), name: "", signs: [] }),
   groups: () => ({
     id: newId(), name: "Neue Gruppe", icon: "mdi:power-socket-de", entities: [], returns: "none", note: "",
@@ -154,6 +182,18 @@ export function bindForm(panel, root) {
     el.addEventListener("click", () => {
       setPath(panel._draft, el.dataset.clear, "");
       panel._changed(true);
+    }));
+  root.querySelectorAll("[data-choose]").forEach((el) =>
+    el.addEventListener("change", () => {
+      if (!el.value) return;
+      getPath(panel._draft, el.dataset.choose).push(el.value);
+      panel._changed(true);
+    }));
+  root.querySelectorAll("[data-member]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const others = getPath(panel._draft, el.dataset.member).filter((id) => id !== el.value);
+      setPath(panel._draft, el.dataset.member, el.checked ? [...others, el.value] : others);
+      panel._changed(false);
     }));
   root.querySelectorAll("[data-new]").forEach((el) =>
     el.addEventListener("click", () => {

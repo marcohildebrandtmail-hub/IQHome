@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   companionState, completeSettings, dateText, dayLabel, durationText, getPath, liveSubscription,
-  networkValue, parseSettings, removePath, searchEntities, setPath, sinceText, unassigned,
+  joinNames, newPerson, parseSettings, removePath, searchEntities, setPath, shortList, sinceText, unassigned,
 } from "../../custom_components/iqhome/frontend/iqhome-utils.js";
 
 const NOW = new Date(2026, 0, 10, 20, 0);
@@ -27,11 +27,13 @@ const hass = {
 test("times are easy to read", () => {
   assert.equal(dayLabel(at(10, 1), NOW), "Heute");
   assert.equal(dayLabel(at(9, 23, 59), NOW), "Gestern");
+  assert.equal(dayLabel(at(11, 10), NOW), "Morgen");
   assert.match(dayLabel(at(3, 12), NOW), /03\.01\./);
   assert.equal(sinceText(at(10, 14, 32), NOW), "seit 14:32 Uhr");
   assert.equal(sinceText(at(9, 22, 10), NOW), "seit gestern, 22:10 Uhr");
   assert.equal(sinceText(null), "");
   assert.equal(durationText(290), "5 Min.");
+  assert.equal(durationText(20), "unter 1 Min.");
   assert.equal(durationText(3900), "1 Std. 5 Min.");
   assert.equal(durationText(3 * 86400), "3 Tage");
   assert.equal(dateText("2026-01-14"), "14.01.2026");
@@ -51,9 +53,10 @@ test("unassigned devices leave out settings and what is already in a group", () 
   assert.deepEqual(left, ["light.flur"]);
 });
 
-test("network values that say nothing are refused", () => {
-  assert.equal(networkValue(hass, "sensor.wlan"), "Heimnetz");
-  for (const id of ["sensor.weg", "sensor.aus", "sensor.leer", "sensor.fehlt"]) assert.equal(networkValue(hass, id), "");
+test("lists of names stay short", () => {
+  assert.equal(joinNames(["Anna", "Ben", "Kim"]), "Anna, Ben und Kim");
+  assert.equal(shortList(["a", "b", "c"], 2), "a, b, c");
+  assert.equal(shortList(["a", "b", "c", "d"], 2), "a, b und 2 weitere");
 });
 
 test("paths read, write and remove", () => {
@@ -68,10 +71,11 @@ test("paths read, write and remove", () => {
 });
 
 const CURRENT = {
-  persons: [], children: [], guest_signs: [], openings: [], groups: [],
+  persons: [], guests: [], cars: [], children: [], guest_signs: [], openings: [], groups: [],
+  house: { wifi_names: [], router_ids: [], doors: [], cameras: [], motion: [], robots: [] },
   rules: { away_minutes: 2, night_from: "21:00" },
   night: { bed_sensors: [], quiet_sensors: [], wake_sensors: [], charging: [], awake: [] },
-  compare: { away: [], night: [], vacation: [] },
+  compare: { away: [], night: [], vacation: [], guest: [] },
 };
 
 test("settings from a file are checked and completed", () => {
@@ -84,9 +88,33 @@ test("settings from a file are checked and completed", () => {
   assert.deepEqual(full.rules, { away_minutes: 5, night_from: "21:00" });
   assert.deepEqual(full.night, CURRENT.night);
   assert.equal(full.persons[0].name, "Anna");
-  assert.deepEqual(full.persons[0].wifi_names, []);
+  assert.deepEqual(full.persons[0].phones, []);
   assert.equal(full.groups[0].actions.nacht, "keep");
   assert.deepEqual(CURRENT.persons, []);
+});
+
+test("a partial file adds to the settings and keeps what is there", () => {
+  const current = structuredClone(CURRENT);
+  current.persons = [{ ...newPerson(), id: "x1", name: "Anna", phones: ["p1"] }];
+  current.house.doors = ["binary_sensor.haustuer"];
+  current.guest_signs = [{ entity_id: "binary_sensor.ping" }];
+  const text = JSON.stringify({
+    partial: true,
+    persons: [{ id: "anna", name: "anna", old_signs: [{ entity_id: "input_boolean.anna" }] }],
+    guests: [{ name: "Gast" }],
+    cars: [{ name: "Rotes Auto", drivers: ["anna"] }],
+    house: { doors: ["binary_sensor.haustuer", "binary_sensor.garage"] },
+    guest_signs: [],
+  });
+  const full = completeSettings(parseSettings(text), current);
+  assert.equal(full.persons.length, 1);
+  assert.deepEqual([full.persons[0].id, full.persons[0].phones, full.persons[0].old_signs.length], ["x1", ["p1"], 1]);
+  assert.equal(full.guests[0].name, "Gast");
+  assert.deepEqual(full.cars[0].drivers, ["x1"]);
+  assert.deepEqual(full.house.doors, ["binary_sensor.haustuer", "binary_sensor.garage"]);
+  assert.deepEqual(full.house.robots, []);
+  assert.deepEqual(full.guest_signs, []);
+  assert.ok(!("partial" in full));
 });
 
 test("alarm states are translated, modes are shown as they are", () => {

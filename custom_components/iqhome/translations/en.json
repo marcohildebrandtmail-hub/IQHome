@@ -34,11 +34,15 @@
     },
     "set_guest": {
       "name": "Besuch setzen",
-      "description": "Solange Besuch da ist, gilt das Haus nie als leer.",
+      "description": "Solange Besuch da ist, gilt das Haus nicht als leer. Ohne Datum endet das am nächsten Morgen.",
       "fields": {
         "present": {
           "name": "Besuch ist da",
           "description": "An, wenn Besuch da ist."
+        },
+        "until": {
+          "name": "Bis",
+          "description": "Letzter Tag mit Besuch. Ohne Datum endet es am nächsten Morgen."
         }
       }
     },

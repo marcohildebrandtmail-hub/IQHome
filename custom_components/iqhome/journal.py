@@ -1,16 +1,39 @@
-"""Protokoll: what IQHome noticed and what it would have done, for 35 days."""
+"""Protokoll: what IQHome noticed, what it would have done and what really happened."""
 
 from __future__ import annotations
 
 from collections import deque
 from typing import Any
 
+from .const import NIGHT, VACATION
+
 KEEP_DAYS = 35
-MAX_ENTRIES = 8000
-KINDS = (
-    "house", "person", "guest", "child", "walk", "approach", "conflict", "reminder",
-    "check", "old", "system",
-)
+MAX_ENTRIES = 12000
+
+# Topic → kinds of entries. Entries of 0.1 (conflict, reminder) stay readable.
+TOPICS = {
+    "persons": ("person", "place", "conflict"),
+    "guest": ("guest", "reminder"),
+    "house": ("house", "still", "check"),
+    "night": ("walk", "child"),
+    "vacation": ("approach",),
+    "devices": ("real",),
+    "secure": ("secure",),
+    "system": ("system", "hint"),
+}
+# States of the house that belong to a second topic.
+_STATE_TOPIC = {NIGHT: "night", VACATION: "vacation"}
+
+
+def topics_of(entry: dict[str, Any]) -> set[str]:
+    """`old` entries (the automations of today) name their topic themselves."""
+    kind = entry["kind"]
+    out = {topic for topic, kinds in TOPICS.items() if kind in kinds}
+    if kind == "old":
+        out.add(entry.get("topic") or "house")
+    if kind in ("house", "old") and entry.get("state") in _STATE_TOPIC:
+        out.add(_STATE_TOPIC[entry["state"]])
+    return out
 
 
 class Journal:
@@ -25,6 +48,7 @@ class Journal:
             if isinstance(item, dict)
             and isinstance(item.get("ts"), (int, float))
             and isinstance(item.get("id"), int)
+            and isinstance(item.get("kind"), str)
         ]
         items.sort(key=lambda item: (item["ts"], item["id"]))
         self.entries.extend(items)
@@ -39,14 +63,15 @@ class Journal:
         return entry
 
     def latest(
-        self, limit: int = 100, before: int | None = None, kinds: list[str] | None = None
+        self, limit: int = 100, before: int | None = None, topics: list[str] | None = None
     ) -> list[dict[str, Any]]:
         """Newest first. `before` is the id of the last entry already shown."""
+        wanted = set(topics or ())
         out = []
         for entry in reversed(self.entries):
             if before is not None and entry["id"] >= before:
                 continue
-            if kinds and entry["kind"] not in kinds:
+            if wanted and not wanted & topics_of(entry):
                 continue
             out.append(entry)
             if len(out) >= limit:

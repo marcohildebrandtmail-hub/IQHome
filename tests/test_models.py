@@ -48,11 +48,33 @@ def test_broken_values_become_defaults():
     assert config.openings == ["binary_sensor.fenster"]
 
 
-def test_arrival_radius_is_never_larger_than_the_distance_for_leaving():
-    rules = Configuration.from_dict(
-        {"rules": {"arrival_radius_m": 900, "away_distance_m": 400}}
-    ).rules
-    assert rules.arrival_radius_m == 400
+def test_the_garden_is_never_larger_than_the_distance_for_leaving():
+    rules = Configuration.from_dict({"rules": {"yard_m": 900, "away_distance_m": 400}}).rules
+    assert rules.yard_m == 400
+    assert Configuration.from_dict({"rules": {"away_distance_m": 60}}).rules.yard_m == 60
+
+
+def test_settings_of_the_first_version_are_taken_over():
+    config = Configuration.from_dict(
+        {
+            "persons": [
+                {"id": "a", "wifi_names": ["Heimnetz"], "router_ids": ["AA-BB-CC-DD-EE-FF"]},
+                {"id": "b", "wifi_names": ["Heimnetz", "Garten"], "router_ids": ["unsinn"]},
+            ],
+            "rules": {"home_radius_km": 5, "arrival_radius_m": 200},
+        }
+    )
+    assert config.house.wifi_names == ["Heimnetz", "Garten"]
+    assert config.house.router_ids == ["aa:bb:cc:dd:ee:ff"]
+    assert "home_radius_km" not in config.to_dict()["rules"]
+
+
+def test_persons_and_visitors_never_share_an_id():
+    config = Configuration.from_dict(
+        {"persons": [{"id": "a", "name": "Anna"}], "guests": [{"id": "a", "name": "Gast"}]}
+    )
+    assert config.persons[0].id == "a"
+    assert config.guests[0].id != "a"
 
 
 def test_a_device_belongs_to_one_group_only():
@@ -82,8 +104,19 @@ def test_every_signal_is_watched():
                 }
             ],
             "children": [{"name": "Kim", "signs": [{"entity_id": "switch.kim"}]}],
+            "guests": [{"name": "Gast", "network_signs": [{"entity_id": "binary_sensor.ping"}]}],
+            "cars": [
+                {
+                    "driving": [{"entity_id": "sensor.zuendung"}],
+                    "location_entity": "device_tracker.auto",
+                }
+            ],
+            "house": {"doors": ["binary_sensor.tuer"], "robots": ["vacuum.unten"]},
             "guest_signs": [{"entity_id": "input_boolean.besuch"}],
-            "compare": {"away": [{"entity_id": "input_boolean.weg"}]},
+            "compare": {
+                "away": [{"entity_id": "input_boolean.weg"}],
+                "guest": [{"entity_id": "input_boolean.alt"}],
+            },
         }
     )
     assert config.signal_entities() == {
@@ -93,6 +126,12 @@ def test_every_signal_is_watched():
         "switch.kim",
         "input_boolean.besuch",
         "input_boolean.weg",
+        "input_boolean.alt",
+        "binary_sensor.ping",
+        "sensor.zuendung",
+        "device_tracker.auto",
+        "binary_sensor.tuer",
+        "vacuum.unten",
         "binary_sensor.bett",
         "binary_sensor.wohnzimmer",
         "binary_sensor.treppe",

@@ -1,8 +1,8 @@
-/* IQHome 0.1.0 · Regeln: who lives here, and which signs mean what */
-import { box, entityList, field, oneEntity, signList } from "./iqhome-form.js?v=0.1.0";
+/* IQHome 0.2.0 · Regeln: who lives here, and which signs mean what */
 import {
-  completeSettings, escapeHtml, getPath, icon, networkValue, parseSettings, setPath,
-} from "./iqhome-utils.js?v=0.1.0";
+  box, chooseFrom, entityList, field, members, more, oneEntity, signList,
+} from "./iqhome-form.js?v=0.2.0";
+import { completeSettings, escapeHtml, icon, parseSettings } from "./iqhome-utils.js?v=0.2.0";
 
 const MOTION = ["binary_sensor"];
 const number = (min, step = 1) => ({ type: "number", attrs: `min="${min}" step="${step}" inputmode="decimal"` });
@@ -11,36 +11,61 @@ function countText(count, one, many) {
   return count === 0 ? `noch keine ${many}` : `${count} ${count === 1 ? one : many}`;
 }
 
+const namesOr = (items, nothing) => (items.length ? escapeHtml(items.map((item) => item.name || "ohne Namen").join(", ")) : nothing);
+
 function listField(label, path, values, hint) {
   return `<label class="field">${escapeHtml(label)}
     <input type="text" data-path="${path}" data-list value="${escapeHtml(values.join(", "))}" autocapitalize="off" autocomplete="off">
     <small>${escapeHtml(hint)}</small></label>`;
 }
 
-function takeButton(path, entityId, label) {
-  return `<button class="btn btn-sm" data-take="${path}" data-from="${escapeHtml(entityId)}" ${entityId ? "" : "disabled"}>${icon("mdi:wifi-plus")} ${label}</button>`;
+function networkText(found, mac) {
+  const device = found.network.find((item) => item.mac === mac);
+  return `${escapeHtml(mac)}${device ? `, gerade ${device.home ? "im WLAN" : "nicht im WLAN"}` : ", vom Router noch nicht gemeldet"}`;
 }
 
-function personHtml(panel, person, index) {
-  const at = `persons.${index}`;
-  const seen = panel._state.persons.find((item) => item.id === person.id);
+/** Residents and known visitors have the same signs, only the order of importance differs. */
+function personBox(panel, kind, person, index) {
+  const at = `${kind}.${index}`;
+  const { found } = panel._state;
+  const seen = panel._state[kind].find((item) => item.id === person.id);
+  const missing = Object.fromEntries((seen?.phones || []).map((phone) => [phone.name, phone.missing]));
+  const phoneNote = (id) => {
+    const off = missing[found.phones.find((phone) => phone.id === id)?.name];
+    return off ? escapeHtml(off.length ? `in der App noch aus: ${off.join(", ")}` : "alle nützlichen Sensoren gefunden") : "";
+  };
+  const app = `<h4>Handy mit der Home-Assistant-App</h4>
+    <p class="meta">IQHome sucht sich WLAN, Standort und Auto-Bluetooth selbst heraus. Das erste Handy zählt, weitere nur, wenn es nichts meldet.</p>
+    ${chooseFrom(panel, `${at}.phones`, found.phones, "Handy wählen", { nothing: "Kein Handy mit der App gefunden", note: phoneNote })}`;
+  const network = `<h4>Handy ohne App</h4>
+    <p class="meta">IQHome erkennt es an seiner Adresse (MAC) im WLAN. Die bleibt gleich, auch wenn die IP wechselt. ${found.network.length ? "" : "Dafür muss der Router in Home Assistant eingebunden sein, bei einer FRITZ!Box mit „FRITZ!Box Tools“."}</p>
+    ${chooseFrom(panel, `${at}.macs`, found.network.map((item) => ({ id: item.mac, name: item.name })), "Gerät im WLAN wählen", { nothing: "Der Router meldet noch keine Geräte", note: (mac) => networkText(found, mac) })}
+    <h4>Oder ein Sensor, der das Handy im WLAN sieht</h4><p class="meta">Zum Beispiel ein Ping.</p>
+    ${signList(panel, `${at}.network_signs`, "Sensor suchen")}`;
   return `<div class="sub"><div class="sub-head">${field("Name", `${at}.name`, person.name)}
-      <button class="btn btn-sm btn-danger" data-remove="${at}" aria-label="Person entfernen">${icon("mdi:delete-outline")}</button></div>
+      <button class="btn btn-sm btn-danger" data-remove="${at}" aria-label="${escapeHtml(person.name || "Person")} entfernen">${icon("mdi:delete-outline")}</button></div>
     ${seen ? `<p class="meta seen">Zurzeit: ${escapeHtml(seen.state)}${seen.why ? `, ${escapeHtml(seen.why)}` : ""}</p>` : ""}
-    <h4>WLAN des Handys</h4>
-    <p class="meta">Der Sensor „WLAN-Verbindung“ der Home-Assistant-App oder das Gerät aus dem Router.</p>
-    ${oneEntity(panel, `${at}.wifi_entity`, ["sensor", "device_tracker", "binary_sensor"], "WLAN-Sensor suchen")}
-    ${person.wifi_entity.startsWith("sensor.") || !person.wifi_entity ? `<div class="take">${listField("Name eures WLANs", `${at}.wifi_names`, person.wifi_names, "Mehrere mit Komma trennen")}
-      ${takeButton(`${at}.wifi_names`, person.wifi_entity, "Aktuelles WLAN übernehmen")}</div>` : ""}
-    <h4>Kennung des Routers (empfohlen)</h4>
-    <p class="meta">Der Sensor „WLAN-BSSID“ der App. Daran erkennt IQHome euren echten Router. Ein Hotspot mit gleichem Namen zählt dann nicht.</p>
-    ${oneEntity(panel, `${at}.router_entity`, ["sensor"], "BSSID-Sensor suchen")}
-    <div class="take">${listField("Kennungen eurer Router", `${at}.router_ids`, person.router_ids, "Jeder Zugangspunkt und jedes Frequenzband hat eine eigene")}
-      ${takeButton(`${at}.router_ids`, person.router_entity, "Aktuellen Router übernehmen")}</div>
-    <h4>Entfernung</h4>
-    <p class="meta">Ein Sensor mit der Entfernung nach Hause oder das Handy mit seinem Standort.</p>
-    ${oneEntity(panel, `${at}.location_entity`, ["sensor", "device_tracker", "person"], "Entfernung oder Standort suchen")}
+    ${kind === "guests" ? network + app : app}
+    ${more(panel, `more-${person.id}`, "Weitere Zeichen", () => `${kind === "guests" ? "" : network}
+      <h4>An der Tür erkannt</h4><p class="meta">Ein Zeichen, das genau diese Person am Haus erkennt, zum Beispiel ein Bluetooth-Empfänger.</p>
+      ${signList(panel, `${at}.here_signs`, "Sensor suchen")}
+      <h4>Einzelne Sensoren von Hand</h4><p class="meta">Nur nötig, wenn IQHome das Handy nicht kennt.</p>
+      <h5>WLAN</h5>${oneEntity(panel, `${at}.wifi_entity`, ["sensor", "device_tracker", "binary_sensor"], "WLAN-Sensor suchen")}
+      <h5>Kennung des Routers (BSSID)</h5>${oneEntity(panel, `${at}.router_entity`, ["sensor"], "BSSID-Sensor suchen")}
+      <h5>Standort oder Entfernung</h5>${oneEntity(panel, `${at}.location_entity`, ["sensor", "device_tracker", "person"], "Entfernung oder Standort suchen")}`)}
   </div>`;
+}
+
+function carHtml(panel, car, index) {
+  const at = `cars.${index}`;
+  const found = panel._state.found.bluetooth.map((name) => ({ id: name, name }));
+  return `<div class="sub"><div class="sub-head">${field("Name", `${at}.name`, car.name)}
+      <button class="btn btn-sm btn-danger" data-remove="${at}" aria-label="${escapeHtml(car.name || "Auto")} entfernen">${icon("mdi:delete-outline")}</button></div>
+    <h4>Name im Bluetooth der Handys</h4><p class="meta">Ist ein Handy damit verbunden und das WLAN weg, ist die Person weggefahren.</p>
+    ${chooseFrom(panel, `${at}.bluetooth`, found, "Auto in der Liste wählen", { nothing: "Kein Handy meldet Bluetooth-Geräte" })}
+    <h4>Fährt, wenn</h4><p class="meta">Zum Beispiel die Zündung.</p>${signList(panel, `${at}.driving`, "Sensor des Autos suchen")}
+    <h4>Standort des Autos</h4>${oneEntity(panel, `${at}.location_entity`, ["device_tracker", "sensor"], "Standort suchen")}
+    <h4>Damit fährt meistens</h4>${members(panel, `${at}.drivers`, [...panel._draft.persons, ...panel._draft.guests])}</div>`;
 }
 
 function childHtml(panel, child, index) {
@@ -53,23 +78,56 @@ function childHtml(panel, child, index) {
 
 function sections(panel) {
   const d = panel._draft;
-  const { rules, night, compare } = d;
-  const signs = compare.away.length + compare.night.length + compare.vacation.length;
+  const { rules, night, compare, house } = d;
+  const { found } = panel._state;
+  const signs = compare.away.length + compare.night.length + compare.vacation.length + compare.guest.length
+    + [...d.persons, ...d.guests].reduce((sum, person) => sum + person.old_signs.length, 0);
+  const watched = house.doors.length + house.cameras.length + house.motion.length;
   return [
     ["persons", {
       icon: "mdi:account-multiple", title: "Personen",
-      meta: d.persons.length ? escapeHtml(d.persons.map((p) => p.name || "ohne Namen").join(", ")) : "noch keine Personen",
-      body: () => `${d.persons.map((person, i) => personHtml(panel, person, i)).join("")}
+      meta: namesOr(d.persons, "noch keine Personen"),
+      body: () => `${d.persons.map((person, i) => personBox(panel, "persons", person, i)).join("")}
         <button class="btn" data-new="persons">${icon("mdi:account-plus")} Person hinzufügen</button>`,
+    }],
+    ["guests", {
+      icon: "mdi:account-group", title: "Bekannter Besuch",
+      meta: namesOr(d.guests, "noch niemand"),
+      body: () => `<p class="meta">Wer oft kommt, wird an seinem Handy erkannt. Dafür muss es einmal in eurem WLAN gewesen sein.</p>
+        ${d.guests.map((person, i) => personBox(panel, "guests", person, i)).join("")}
+        <button class="btn" data-new="guests">${icon("mdi:account-plus")} Besuch hinzufügen</button>`,
+    }],
+    ["cars", {
+      icon: "mdi:car", title: "Autos", meta: namesOr(d.cars, "noch keine Autos"),
+      body: () => `<p class="meta">Das beste Zeichen fürs Wegfahren: schneller als der Standort des Handys.</p>
+        ${d.cars.map((car, i) => carHtml(panel, car, i)).join("")}
+        <button class="btn" data-new="cars">${icon("mdi:plus")} Auto hinzufügen</button>`,
+    }],
+    ["house", {
+      icon: "mdi:door", title: "Türen, Kameras und Melder", meta: watched ? `${watched} Sensoren` : "noch keine Sensoren",
+      body: () => `<p class="meta">Daran sieht IQHome, dass jemand ankommt, oder dass im leeren Haus noch jemand ist.</p>
+        <h4>Türen nach draußen und Garagentor</h4>${entityList(panel, "house.doors", ["binary_sensor", "cover"], "Kontakt suchen")}
+        <h4>Kameras: Person erkannt</h4>${entityList(panel, "house.cameras", ["binary_sensor"], "Personenerkennung suchen")}
+        <h4>Bewegungsmelder im Haus</h4>${entityList(panel, "house.motion", MOTION, "Melder suchen")}
+        <h4>Saugroboter</h4><p class="meta">Solange einer fährt, zählt Bewegung nicht.</p>${entityList(panel, "house.robots", ["vacuum"], "Saugroboter suchen")}`,
+    }],
+    ["wifi", {
+      icon: "mdi:wifi", title: "Euer WLAN",
+      meta: house.wifi_names.length || house.router_ids.length || found.wifi_names.length ? "bekannt" : "wird noch gelernt",
+      body: () => `<p class="meta">IQHome lernt Name und Router von selbst, wenn ein Handy eine Stunde am Haus verbunden ist. Ein Router, der weit weg auftaucht, ist ein Hotspot und zählt nie.</p>
+        <p class="meta seen-wifi">Gelernt: ${found.wifi_names.length ? escapeHtml(found.wifi_names.join(", ")) : "noch kein Name"}, ${countText(found.routers, "Router-Kennung", "Router-Kennungen")}.</p>
+        <div class="form-grid gap">${listField("Zusätzliche Namen", "house.wifi_names", house.wifi_names, "Mehrere mit Komma trennen")}
+        ${listField("Zusätzliche Router-Kennungen", "house.router_ids", house.router_ids, "Freiwillig, zum Beispiel aa:bb:cc:dd:ee:ff")}</div>`,
     }],
     ["distance", {
       icon: "mdi:map-marker-distance", title: "Kommen und gehen",
-      meta: `da bis ${escapeHtml(rules.home_radius_km)} km · weg ab ${escapeHtml(rules.away_distance_m)} m nach ${escapeHtml(rules.away_minutes)} Min.`,
+      meta: `Garten bis ${escapeHtml(rules.yard_m)} m · weg ab ${escapeHtml(rules.away_distance_m)} m`,
       body: () => `<div class="form-grid">
-        ${field("„Da“ nur bis (km)", "rules.home_radius_km", rules.home_radius_km, { ...number(0.1, 0.1), hint: "Im WLAN, aber weiter weg: Das ist ein Widerspruch, und nichts ändert sich." })}
-        ${field("„Weg“ ab (m)", "rules.away_distance_m", rules.away_distance_m, { ...number(50, 10), hint: "Näher am Haus zählt niemand als weg, auch ohne WLAN." })}
-        ${field("und nicht im WLAN seit (Min.)", "rules.away_minutes", rules.away_minutes, { ...number(0), hint: "Überbrückt kurze Aussetzer des Handys." })}
-        ${field("Ankunft auch ohne WLAN bis (m)", "rules.arrival_radius_m", rules.arrival_radius_m, { ...number(0, 10), hint: "0 = aus. Sonst zählt schon der Standort am Haus, bevor das Handy im WLAN ist." })}
+        ${field("Zum Haus gehört alles bis (m)", "rules.yard_m", rules.yard_m, { ...number(10, 10), hint: "Hof und Garten. Hier ist niemand weg, auch ohne WLAN." })}
+        ${field("„Weg“ ab (m)", "rules.away_distance_m", rules.away_distance_m, { ...number(50, 10), hint: "Dazwischen heißt es „in der Nähe“ und zählt noch als da." })}
+        ${field("und so weit weg seit (Min.)", "rules.away_minutes", rules.away_minutes, { ...number(0), hint: "Überbrückt springende Ortung. Im Auto wartet IQHome nicht." })}
+        ${field("Handy ohne App: weg nach (Min.)", "rules.network_minutes", rules.network_minutes, { ...number(1), hint: "So lange nicht mehr im WLAN." })}
+        ${field("Noch jemand im Haus: Ruhe nach (Min.)", "rules.still_minutes", rules.still_minutes, { ...number(5), hint: "Alle sind weg, aber drinnen bewegt sich noch jemand." })}
       </div>`,
     }],
     ["night", {
@@ -94,8 +152,10 @@ function sections(panel) {
         <button class="btn" data-new="children">${icon("mdi:plus")} Kind hinzufügen</button>`,
     }],
     ["guest", {
-      icon: "mdi:account-group", title: "Besuch", meta: countText(d.guest_signs.length, "Zeichen", "Zeichen"),
-      body: () => `<p class="meta">Trifft eines davon zu, ist Besuch da. Der Knopf auf der Startseite geht immer.</p>${signList(panel, "guest_signs", "Helfer oder Sensor suchen")}`,
+      icon: "mdi:account-clock", title: "Besuch von Hand", meta: `endet am nächsten Morgen um ${escapeHtml(rules.guest_ends)} Uhr`,
+      body: () => `<p class="meta">Der Schalter auf der Startseite endet von selbst. Sind alle weg und niemand kommt ins Haus, endet er schon nach 15 Minuten.</p>
+        <div class="form-grid gap">${field("Endet am nächsten Morgen um", "rules.guest_ends", rules.guest_ends, { type: "time" })}</div>
+        <h4>Auch Besuch, wenn</h4><p class="meta">Zum Beispiel ein Schalter, den ihr schon habt. Im leeren Haus hält er höchstens eine Stunde.</p>${signList(panel, "guest_signs", "Helfer oder Sensor suchen")}`,
     }],
     ["vacation", {
       icon: "mdi:palm-tree", title: "Urlaub",
@@ -113,11 +173,14 @@ function sections(panel) {
       body: () => `<p class="meta">Woran sieht man heute, in welchem Zustand das Haus ist? IQHome vergleicht das mit seiner eigenen Meinung.</p>
         <h4>Abwesend, wenn</h4>${signList(panel, "compare.away", "Helfer oder Alarm suchen")}
         <h4>Nacht, wenn</h4>${signList(panel, "compare.night", "Helfer oder Alarm suchen")}
-        <h4>Urlaub, wenn</h4>${signList(panel, "compare.vacation", "Helfer oder Alarm suchen")}`,
+        <h4>Urlaub, wenn</h4>${signList(panel, "compare.vacation", "Helfer oder Alarm suchen")}
+        <h4>Besuch, wenn</h4>${signList(panel, "compare.guest", "Helfer suchen")}
+        ${["persons", "guests"].flatMap((kind) => d[kind].map((person, i) =>
+          `<h4>${escapeHtml(person.name || "Person")} ist da, wenn</h4>${signList(panel, `${kind}.${i}.old_signs`, "Helfer suchen")}`)).join("")}`,
     }],
     ["backup", {
       icon: "mdi:tray-arrow-down", title: "Einstellungen sichern und einlesen", meta: "alles in einem Text",
-      body: () => `<h4>Sichern</h4><p class="meta">Enthält auch den Namen eures WLANs und die Kennungen der Router. Bitte nicht öffentlich teilen.</p>
+      body: () => `<h4>Sichern</h4><p class="meta">Enthält Namen, Geräte und Adressen eurer Handys. Bitte nicht öffentlich teilen.</p>
         <textarea id="backup-out" readonly aria-label="Eure Einstellungen">${escapeHtml(JSON.stringify(d, null, 1))}</textarea>
         <div class="btn-row"><button class="btn" id="backup-copy">${icon("mdi:content-copy")} Kopieren</button></div>
         <h4>Einlesen</h4><p class="meta">Text einfügen oder Datei wählen. Gespeichert wird erst, wenn du danach auf „Speichern“ tippst.</p>
@@ -145,18 +208,6 @@ function readBackup(panel, text) {
 }
 
 export function bindRules(panel, root) {
-  root.querySelectorAll("[data-take]").forEach((el) =>
-    el.addEventListener("click", () => {
-      const value = networkValue(panel._hass, el.dataset.from);
-      if (!value) {
-        panel._toast("Der Sensor liefert gerade keinen Wert. Ist das Handy im WLAN und der Sensor in der App an?", true);
-        return;
-      }
-      const list = getPath(panel._draft, el.dataset.take);
-      if (!list.includes(value)) setPath(panel._draft, el.dataset.take, [...list, value]);
-      panel._changed(true);
-      panel._toast("Übernommen. Das stimmt nur, wenn das Handy gerade bei euch zu Hause ist.");
-    }));
   root.querySelector("#backup-copy")?.addEventListener("click", async () => {
     const out = root.querySelector("#backup-out");
     out.select();
@@ -176,10 +227,8 @@ export function bindRules(panel, root) {
 }
 
 export const RULES_CSS = `
-.take { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-top: 10px; }
-.take .field { flex: 1 1 220px; }
-.take .btn { margin-top: 24px; min-height: 42px; }
 .seen { margin: -4px 0 14px; }
 .form-grid.gap { margin-top: 12px; }
-@container panel (max-width: 560px) { .take .btn { margin-top: 0; width: 100%; } }
+.seen-wifi { margin-top: 8px; }
+.box-body h5 { margin: 10px 0 4px; font-size: 13px; font-weight: 500; color: var(--iq-muted); }
 `;

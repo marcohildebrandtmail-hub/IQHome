@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_UPDATE
-from .journal import KINDS
+from .journal import TOPICS
 from .runtime import IQHomeRuntime
 
 Connection = websocket_api.ActiveConnection
@@ -85,8 +85,11 @@ async def ws_save_config(hass: HomeAssistant, connection: Connection, msg: dict)
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "iqhome/button",
-        vol.Required("button"): vol.In(("good_night", "good_morning", "guest", "vacation")),
+        vol.Required("button"): vol.In(
+            ("good_night", "good_morning", "guest", "vacation", "person")
+        ),
         vol.Optional("on", default=True): bool,
+        vol.Optional("person", default=""): str,
         vol.Optional("until", default=""): str,
     }
 )
@@ -101,7 +104,9 @@ async def ws_button(hass: HomeAssistant, connection: Connection, msg: dict) -> N
     elif button == "good_morning":
         runtime.good_morning()
     elif button == "guest":
-        runtime.set_guest(msg["on"])
+        runtime.set_guest(msg["on"], msg["until"], connection.user.name or "")
+    elif button == "person":
+        runtime.correct_person(msg["person"], msg["on"])
     else:
         runtime.set_vacation(msg["on"], msg["until"])
     connection.send_result(msg["id"], runtime.snapshot())
@@ -112,12 +117,12 @@ async def ws_button(hass: HomeAssistant, connection: Connection, msg: dict) -> N
         vol.Required("type"): "iqhome/log",
         vol.Optional("limit", default=100): vol.All(int, vol.Range(min=1, max=500)),
         vol.Optional("before"): int,
-        vol.Optional("kinds"): [vol.In(KINDS)],
+        vol.Optional("topics"): [vol.In(TOPICS)],
     }
 )
 @websocket_api.require_admin
 @websocket_api.async_response
 @_answers_errors
 async def ws_log(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
-    entries = get_runtime(hass).journal.latest(msg["limit"], msg.get("before"), msg.get("kinds"))
+    entries = get_runtime(hass).journal.latest(msg["limit"], msg.get("before"), msg.get("topics"))
     connection.send_result(msg["id"], {"entries": entries})

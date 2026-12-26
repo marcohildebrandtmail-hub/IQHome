@@ -13,31 +13,47 @@ from typing import Any
 
 from .const import (
     AWAY,
+    COMING,
+    FAR,
     GONE,
     HOME,
     HOUSE_STATE_NAMES,
     HOUSE_STATES,
+    IN_HOUSE,
     NIGHT,
+    PLACE_NAMES,
     PRESENT,
-    UNKNOWN,
+    STATE_OF_PLACE,
     VACATION,
 )
 from .models import Configuration, Person
+from .presence import (
+    NAME,
+    Around,
+    CarStart,
+    PersonMemory,
+    PersonSignals,
+    at_house,
+    distance_text,
+    is_far,
+    judge,
+)
 
-# A phone often reports its new position a little later than its new WLAN.
-CONFLICT_GRACE_SECONDS = 180
-GUEST_REMINDER = "20:00"
 # „Gute Nacht“ pressed after this time counts until the morning.
 EVENING_FROM = "18:00"
-
-
-@dataclass
-class PersonSignals:
-    """None always means: not known right now."""
-
-    wifi: bool | None = None
-    router: bool | None = None
-    distance_m: float | None = None
+# How long a car or a door helps to explain what a person does.
+RECENT_SECONDS = 900
+# Everybody left, but behind the closed door somebody still moves.
+SETTLE_SECONDS = 30
+STILL_INSIDE_WINDOW = 600
+# „Besuch“ switched on while everybody is away and nobody came in.
+GUEST_NOBODY_CAME_SECONDS = 900
+GUEST_EMPTY_SECONDS = 3600
+DAY = ("08:00", "22:00")
+CLOSE_ENOUGH_M = 500
+# So long connected at the house, then a router belongs to it.
+LEARN_SECONDS = 3600.0
+MAX_LEARN_STEP = 120
 
 
 @dataclass
@@ -51,26 +67,23 @@ class Signals:
     awake: bool = False
     guest: bool | None = None
     children: dict[str, bool | None] = field(default_factory=dict)
+    # Around the house. Doors: open, cameras: a person, inside: motion only people cause.
+    doors: dict[str, bool | None] = field(default_factory=dict)
+    cameras: dict[str, bool | None] = field(default_factory=dict)
+    inside: dict[str, bool | None] = field(default_factory=dict)
+    cars: dict[str, bool | None] = field(default_factory=dict)
+    # Is the car away from the house?
+    cars_far: dict[str, bool] = field(default_factory=dict)
+    # How to call doors and cameras in a text.
+    names: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
 class Event:
-    kind: str  # house, person, guest, child, conflict, walk, approach, reminder
+    kind: str  # house, person, place, guest, child, still, walk, approach
     text: str
     why: str = ""
     data: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class PersonMemory:
-    state: str = UNKNOWN
-    since: float | None = None
-    why: str = ""
-    wifi_lost_at: float | None = None
-    # Signals that exclude each other, e.g. home WLAN but 20 km away.
-    conflict: str = ""
-    conflict_since: float | None = None
-    conflict_told: bool = False
 
 
 @dataclass
@@ -90,9 +103,25 @@ class Memory:
     children: dict[str, ChildMemory] = field(default_factory=dict)
     guest: bool = False
     guest_since: float | None = None
+    guest_why: str = ""
     guest_manual: bool = False
+    guest_manual_at: float | None = None
+    guest_by: str = ""
+    guest_until: float | None = None
+    # A date was chosen on purpose: then it also stays while the house is empty.
+    guest_long: bool = False
     guest_signal: bool = False
-    guest_reminded: str = ""
+    guest_signal_at: float | None = None
+    # Since when all residents are away.
+    empty_since: float | None = None
+    # Everybody left, but somebody still moves inside.
+    still_inside: bool = False
+    inside_at: float | None = None
+    inside_before: float | None = None
+    door_at: float | None = None
+    door_closed_at: float | None = None
+    # What IQHome learned about the home network: name or router → seconds, or -1 = foreign.
+    learned: dict[str, dict[str, float]] = field(default_factory=dict)
     vacation_manual: bool = False
     vacation_until: str = ""
     # Switched off by hand: do not start again in the same night.
@@ -156,12 +185,6 @@ def window_start(now: datetime, start: str) -> datetime:
     return begin if begin <= now else begin - timedelta(days=1)
 
 
-def distance_text(meters: float) -> str:
-    if meters < 1000:
-        return f"{round(meters)} m"
-    return f"{meters / 1000:.1f} km".replace(".", ",")
-
-
 def join_names(names: list[str]) -> str:
     if len(names) < 2:
         return "".join(names)
@@ -174,6 +197,15 @@ class Engine:
         self.memory = memory or Memory()
         # Last known state of every motion sensor. Empty after a restart.
         self._motion: dict[str, dict[str, bool | None]] = {"bed": {}, "quiet": {}, "wake": {}}
+        self._seen: dict[str, dict[str, bool | None]] = {}
+        # What doors, cameras, cars and phones did lately: (time, text, person id or "").
+        self._trail: list[tuple[float, str, str]] = []
+        self._cars: list[CarStart] = []
+        self._far_cars: dict[str, tuple[str, float]] = {}
+        self._arrival: tuple[float, str] | None = None
+        # Last time no motion sensor could be used, for example because a robot drives.
+        self._blind_at = 0.0
+        self._last: float | None = None
         # Since when the sensors can be read. Silence before that says nothing.
         self._readable_since: float | None = None
         self._events: list[Event] = []
@@ -185,7 +217,9 @@ class Engine:
 
     def _forget_removed(self) -> None:
         memory, config = self.memory, self.config
-        memory.persons = {p.id: memory.persons.get(p.id, PersonMemory()) for p in config.persons}
+        memory.persons = {
+            p.id: memory.persons.get(p.id, PersonMemory()) for p in config.everybody()
+        }
         memory.children = {c.id: memory.children.get(c.id, ChildMemory()) for c in config.children}
 
     # --------------------------------------------------------------- evaluation
@@ -194,11 +228,20 @@ class Engine:
         ts = now.timestamp()
         if self.memory.house_since is None:
             self.memory.house_since = ts
-        arrived = [
-            person
-            for person in self.config.persons
-            if self._see_person(person, signals.persons.get(person.id, PersonSignals()), ts)
-        ]
+        self._see_around(signals, ts)
+        self._learn(signals, ts)
+        arrived = []
+        for person in self.config.everybody():
+            seen = signals.persons.get(person.id, PersonSignals())
+            if self._see_person(person, seen, ts) and person in self.config.persons:
+                arrived.append(person)
+        gone = bool(self.config.persons) and all(
+            self.memory.persons[p.id].state == GONE for p in self.config.persons
+        )
+        if not gone:
+            self.memory.empty_since = None
+        elif self.memory.empty_since is None:
+            self.memory.empty_since = ts
         self._see_guest(signals, now, ts)
         self._see_children(signals, ts)
         woke, moved = self._see_motion(signals, ts)
@@ -209,102 +252,239 @@ class Engine:
     def _event(self, kind: str, text: str, why: str = "", **data: Any) -> None:
         self._events.append(Event(kind, text, why, data))
 
-    # ------------------------------------------------------------------ persons
-    def judge(self, signals: PersonSignals, lost_seconds: float) -> tuple[str | None, str, bool]:
-        """(state or None for "leave it", why, do the signals contradict each other?)"""
-        rules = self.config.rules
-        distance = signals.distance_m
-        far = "" if distance is None else distance_text(distance)
-        if signals.wifi:
-            if signals.router:
-                return PRESENT, "im WLAN, euer Router erkannt", False
-            if signals.router is False:
-                return None, "WLAN-Name passt, aber es ist ein fremder Router", True
-            if distance is None:
-                return None, "im WLAN, aber ohne Ortung", False
-            if distance <= rules.home_radius_km * 1000:
-                return PRESENT, f"im WLAN und {far} entfernt", False
-            return None, f"WLAN-Name passt, aber {far} entfernt", True
-        if signals.wifi is None:
-            return None, "WLAN unbekannt", False
-        if distance is None:
-            return None, "nicht im WLAN, aber ohne Ortung", False
-        if distance <= rules.away_distance_m:
-            return None, f"nicht im WLAN, aber nur {far} entfernt", False
-        if lost_seconds < rules.away_minutes * 60:
-            return None, f"gerade nicht im WLAN, {far} entfernt", False
-        return GONE, f"nicht im WLAN und {far} entfernt", False
+    # ------------------------------------------------------------ around the house
+    def _started(self, name: str, current: dict[str, bool | None]) -> tuple[list[str], list[str]]:
+        """Which signs went on and off since the last look. The first look counts nothing."""
+        before, self._seen[name] = self._seen.get(name, {}), dict(current)
+        on = [eid for eid, value in current.items() if value and before.get(eid) is False]
+        off = [eid for eid, value in current.items() if value is False and before.get(eid)]
+        return on, off
 
-    def _arrived_without_wifi(self, mem: PersonMemory, signals: PersonSignals) -> bool:
-        """Optional: the phone often needs some minutes to join the WLAN when coming home."""
-        radius = self.config.rules.arrival_radius_m
-        return (
-            radius > 0
-            and mem.state == GONE
-            and not signals.wifi
-            and signals.distance_m is not None
-            and signals.distance_m <= radius
+    def _note(self, ts: float, text: str, person_id: str = "") -> None:
+        self._trail = [item for item in self._trail if ts - item[0] <= RECENT_SECONDS]
+        self._trail.append((ts, text, person_id))
+
+    def _see_around(self, signals: Signals, ts: float) -> None:
+        mem = self.memory
+
+        def name(eid: str) -> str:
+            return signals.names.get(eid, eid)
+
+        opened, closed = self._started("doors", signals.doors)
+        for eid in opened:
+            mem.door_at = ts
+            self._note(ts, f"{name(eid)} auf")
+            self._arrival = (ts, name(eid))
+        for eid in closed:
+            mem.door_closed_at = ts
+            self._note(ts, f"{name(eid)} zu")
+        for eid in self._started("cameras", signals.cameras)[0]:
+            self._note(ts, f"{name(eid)}: Person")
+            self._arrival = (ts, name(eid))
+        if all(value is None for value in signals.inside.values()):
+            self._blind_at = ts
+        moved, _ = self._started("inside", signals.inside)
+        if moved:
+            if mem.inside_at is None or ts - mem.inside_at >= SETTLE_SECONDS:
+                mem.inside_before = mem.inside_at
+            mem.inside_at = ts
+        driving, _ = self._started("cars", signals.cars)
+        for car in self.config.cars:
+            if car.id in driving:
+                self._cars.append(CarStart(ts, car.id, car.name, car.drivers))
+                self._note(ts, f"{car.name} fährt los")
+        self._cars = [item for item in self._cars if ts - item.ts <= RECENT_SECONDS]
+        self._far_cars = {
+            car.id: self._far_cars.get(car.id, (car.name, ts))
+            for car in self.config.cars
+            if signals.cars_far.get(car.id)
+        }
+
+    # ----------------------------------------------------------------- learning
+    def known(self, kind: str) -> set[str]:
+        """Names ("names") or routers ("routers") that belong to this home."""
+        house = self.config.house
+        by_hand = set(house.wifi_names if kind == "names" else house.router_ids)
+        learned = self.memory.learned.get(kind, {})
+        return by_hand | {key for key, value in learned.items() if value >= LEARN_SECONDS}
+
+    def _learn(self, signals: Signals, ts: float) -> None:
+        """A router that is seen at the house again and again belongs to it.
+
+        One that shows up far away is a hotspot and never counts again.
+        """
+        step = 0.0 if self._last is None else min(MAX_LEARN_STEP, max(0.0, ts - self._last))
+        self._last = ts
+        names = self.memory.learned.setdefault("names", {})
+        routers = self.memory.learned.setdefault("routers", {})
+        rules = self.config.rules
+        counted: set[str] = set()
+        for person_id, seen in signals.persons.items():
+            memory = self.memory.persons.get(person_id)
+            if memory is None or not seen.exact:
+                continue
+            # The position has to belong to this connection.
+            fresh = seen.position_at is not None and seen.position_at >= (memory.net_at or ts)
+            if not fresh:
+                continue
+            if is_far(seen, rules):
+                if seen.router_id and ts - (memory.far_since or ts) >= 60:
+                    routers[seen.router_id] = -1.0
+                continue
+            if not at_house(seen, rules):
+                continue
+            for store, key in ((names, seen.wifi_name), (routers, seen.router_id)):
+                if key and key not in counted and store.get(key, 0.0) >= 0:
+                    counted.add(key)
+                    # Only a router with our WLAN name can be ours.
+                    if store is names or seen.network == NAME:
+                        store[key] = min(LEARN_SECONDS, store.get(key, 0.0) + step)
+
+    # ------------------------------------------------------------------ persons
+    def _around(self, person: Person) -> Around:
+        arrival_at, arrival = self._arrival or (None, "")
+        return Around(
+            arrival_at=arrival_at,
+            arrival=arrival,
+            cars=self._cars,
+            far_cars=self._far_cars,
+            others=[
+                (other.name, self.memory.persons[other.id])
+                for other in self.config.everybody()
+                if other.id != person.id
+            ],
         )
 
     def _see_person(self, person: Person, signals: PersonSignals, ts: float) -> bool:
         """Update one person. True when the person just came home."""
         mem = self.memory.persons[person.id]
-        if signals.wifi:
-            mem.wifi_lost_at = None
-        elif signals.wifi is False and mem.wifi_lost_at is None:
-            mem.wifi_lost_at = ts
-        lost = ts - mem.wifi_lost_at if mem.wifi_lost_at is not None else 0.0
-        state, why, conflict = self.judge(signals, lost)
-        if state is None and self._arrived_without_wifi(mem, signals):
-            state = PRESENT
-            why = f"am Haus angekommen ({distance_text(signals.distance_m)}), noch ohne WLAN"
-        mem.why = why
-
-        if conflict:
-            if not mem.conflict:
-                mem.conflict_since, mem.conflict_told = ts, False
-            mem.conflict = why
-            if not mem.conflict_told and ts - mem.conflict_since >= CONFLICT_GRACE_SECONDS:
-                mem.conflict_told = True
-                kept = {PRESENT: "bleibt da", GONE: "bleibt weg"}.get(mem.state, "bleibt offen")
-                self._event(
-                    "conflict", f"{person.name}: Zeichen widersprechen sich, {kept}", why,
-                    person_id=person.id,
-                )
-        else:
-            mem.conflict, mem.conflict_since, mem.conflict_told = "", None, False
-
-        if state is None or state == mem.state:
+        net_before, car_before = mem.net, mem.car_since
+        verdict = judge(person.id, mem, signals, self.config.rules, self._around(person), ts)
+        if mem.net != net_before and net_before:
+            self._note(ts, f"{person.name}: WLAN {'da' if mem.net == 'home' else 'weg'}", person.id)
+        if mem.car_since is not None and car_before is None:
+            self._note(ts, f"{person.name}: Handy im Auto", person.id)
+        if self._still_fixed(mem, signals, verdict.place):
             return False
+        if verdict.why:
+            mem.why = verdict.why
+        mem.odd = verdict.odd
+        if verdict.place is None or verdict.place == mem.place:
+            return False
+        return self._move(person, verdict.place, verdict.why, ts)
+
+    def _move(self, person: Person, place: str, why: str, ts: float) -> bool:
+        mem = self.memory.persons[person.id]
+        place_before, mem.place, mem.place_since = mem.place, place, ts
+        state = STATE_OF_PLACE[place]
+        if state == mem.state:
+            if place == COMING:
+                self._note(ts, f"{person.name}: Ort in der Nähe", person.id)
+            self._event(
+                "place", f"{person.name}: {PLACE_NAMES[place]}", why,
+                person_id=person.id, place=place, before=place_before,
+            )
+            return False
+        # What led here: since the last change, without what the phones of the others did.
+        start = max(ts - RECENT_SECONDS, (mem.since or 0.0) + 1)
         before, mem.state, mem.since = mem.state, state, ts
+        trail = [
+            {"ts": at, "text": text}
+            for at, text, of in self._trail
+            if at >= start and of in ("", person.id)
+        ]
         self._event(
             "person",
             f"{person.name} ist {'da' if state == PRESENT else 'weg'}",
             why,
             person_id=person.id,
             state=state,
+            place=place,
+            trail=trail,
         )
         return state == PRESENT and before == GONE
+
+    @staticmethod
+    def _signature(signals: PersonSignals) -> str:
+        far = signals.distance_m is not None and signals.distance_m > CLOSE_ENOUGH_M
+        return f"{signals.network}|{signals.lan}|{far}|{bool(signals.car)}|{bool(signals.here)}"
+
+    def _still_fixed(self, mem: PersonMemory, signals: PersonSignals, place: str | None) -> bool:
+        """„Stimmt nicht“ was pressed: that counts until the signs say something new."""
+        if not mem.fixed:
+            return False
+        if self._signature(signals) == mem.fixed_on and (
+            place is None or STATE_OF_PLACE[place] != mem.fixed
+        ):
+            return True
+        mem.fixed = mem.fixed_on = ""
+        return False
+
+    def correct(self, person_id: str, state: str, signals: Signals, now: datetime) -> list[Event]:
+        """The person at the page knows better."""
+        self._events = []
+        person = next((p for p in self.config.everybody() if p.id == person_id), None)
+        if person is None or state not in (PRESENT, GONE):
+            raise ValueError("Diese Person gibt es nicht")
+        mem = self.memory.persons[person.id]
+        mem.fixed = state
+        mem.fixed_on = self._signature(signals.persons.get(person_id, PersonSignals()))
+        mem.why, mem.odd = "von Hand gesagt", ""
+        if mem.state != state:
+            self._move(person, IN_HOUSE if state == PRESENT else FAR, mem.why, now.timestamp())
+        return self._events
 
     # -------------------------------------------------------- guests, children
     def _see_guest(self, signals: Signals, now: datetime, ts: float) -> None:
         mem = self.memory
         if signals.guest is not None:
+            if signals.guest and not mem.guest_signal:
+                mem.guest_signal_at = ts
             mem.guest_signal = signals.guest
-        guest = mem.guest_manual or mem.guest_signal
+        if mem.guest_manual and (why := self._guest_over(now, ts)):
+            mem.guest_manual, mem.guest_until = False, None
+            self._event("guest", "„Besuch“ von Hand ist beendet", why, guest=False)
+        known = [p.name for p in self.config.guests if mem.persons[p.id].state == PRESENT]
+        if known:
+            why = f"{join_names(known)} {'sind' if len(known) > 1 else 'ist'} da"
+        elif mem.guest_signal and self._guest_counts(mem.guest_signal_at, now, ts):
+            why = "ein Zeichen für Besuch"
+        elif mem.guest_manual and self._guest_counts(mem.guest_manual_at, now, ts):
+            why = "von Hand eingeschaltet" + (f" ({mem.guest_by})" if mem.guest_by else "")
+        else:
+            why = ""
+        guest = bool(why)
+        if why:
+            mem.guest_why = why
         if guest != mem.guest:
             mem.guest, mem.guest_since = guest, ts
-            self._event("guest", "Besuch ist da" if guest else "Besuch ist weg", guest=guest)
-        today = now.date().isoformat()
+            self._event("guest", "Besuch ist da" if guest else "Besuch ist weg", why, guest=guest)
+
+    def _guest_counts(self, started: float | None, now: datetime, ts: float) -> bool:
+        """A switch alone must never keep an empty house occupied."""
+        mem, house = self.memory, self.config.house
+        if mem.empty_since is None or not (house.motion and house.doors):
+            return True
+        started = started or mem.empty_since
+        moved = max(mem.inside_at or 0.0, mem.door_at or 0.0)
+        if started >= mem.empty_since and moved < started - RECENT_SECONDS:
+            return False  # nobody came into the house yet
+        quiet = ts - max(moved, self._blind_at, mem.empty_since, started)
+        return quiet < GUEST_EMPTY_SECONDS or not in_window(now, *DAY)
+
+    def _guest_over(self, now: datetime, ts: float) -> str:
+        """Why „Besuch“ by hand ends now."""
+        mem = self.memory
+        if mem.guest_until is not None and ts >= mem.guest_until:
+            return "Die eingestellte Zeit ist um"
+        started = mem.guest_manual_at or ts
         if (
-            guest
-            and mem.guest_reminded != today
-            and in_window(now, GUEST_REMINDER, "23:59")
-            and mem.guest_since is not None
-            and ts - mem.guest_since > 3600
+            mem.guest_long
+            or ts - started < GUEST_NOBODY_CAME_SECONDS
+            or self._guest_counts(started, now, ts)
         ):
-            mem.guest_reminded = today
-            self._event("reminder", "Würde dich erinnern: „Besuch“ ist noch an")
+            return ""
+        return "Alle sind weg, und im Haus bewegt sich niemand"
 
     def _see_children(self, signals: Signals, ts: float) -> None:
         for child in self.config.children:
@@ -418,6 +598,12 @@ class Engine:
             and all(mem.persons[p.id].state == GONE for p in persons)
             and not mem.guest
         )
+        if not empty:
+            mem.still_inside = False
+        if empty and self._somebody_inside(ts):
+            if mem.house in (AWAY, VACATION):
+                self._set_house(HOME, "im Haus bewegt sich noch jemand, und keine Tür ging auf", ts)
+            return
         if empty:
             if mem.house in (HOME, NIGHT):
                 names = join_names([p.name for p in persons])
@@ -434,7 +620,7 @@ class Engine:
             if there:
                 why = f"{join_names(there)} {'sind' if len(there) > 1 else 'ist'} wieder da"
             elif mem.guest:
-                why = "Besuch ist da"
+                why = mem.guest_why if mem.guest_why.endswith("da") else "Besuch ist da"
             else:
                 why = "nicht mehr sicher, dass alle weg sind"
             self._set_house(HOME, why, ts)
@@ -446,6 +632,52 @@ class Engine:
             return
 
         self._see_night(now, ts, arrived, woke, moved)
+
+    @staticmethod
+    def _left_at(person: PersonMemory, ts: float) -> float:
+        """The WLAN is lost some minutes before anybody can be sure."""
+        since, lost = person.since or ts, person.wifi_lost_at
+        return lost if lost is not None and 0 <= since - lost <= 2 * RECENT_SECONDS else since
+
+    def _somebody_inside(self, ts: float) -> bool:
+        """Everybody we know is gone. Is there still somebody else in the house?
+
+        Somebody who moves behind the closed door has not left. Later motion only counts
+        shortly after leaving and while no door was opened: a burglar must never bring the
+        house back to „Zu Hause“.
+        """
+        mem = self.memory
+        if not self.config.house.motion or mem.empty_since is None:
+            return False
+        moved = mem.inside_at or 0.0
+        if mem.still_inside:
+            quiet = ts - max(moved, self._blind_at, mem.empty_since)
+            if quiet < self.config.rules.still_minutes * 60:
+                return True
+            mem.still_inside = False
+            self._event("still", "Im Haus ist jetzt Ruhe", "Es zählt als leer", active=False)
+            return False
+        # The door closed behind the last one, or the last phone left the WLAN.
+        left = max(self._left_at(mem.persons[person.id], ts) for person in self.config.persons)
+        closed = max(left, mem.door_closed_at or 0.0) + SETTLE_SECONDS
+        if mem.house in (AWAY, VACATION):
+            before = mem.inside_before or 0.0
+            inside = (
+                ts - (mem.house_since or ts) <= STILL_INSIDE_WINDOW
+                and moved == ts
+                and before >= closed
+                and (mem.door_at or 0.0) <= (mem.house_since or ts)
+            )
+        else:
+            inside = moved >= closed
+        if inside:
+            mem.still_inside = True
+            self._event(
+                "still", "Alle sind weg, aber im Haus bewegt sich noch jemand",
+                f"Es zählt erst nach {self.config.rules.still_minutes:g} Min. Ruhe als leer",
+                active=True,
+            )
+        return inside
 
     def _still_night(self, now: datetime) -> bool:
         """Getting up only ends the night in the morning."""
@@ -535,9 +767,24 @@ class Engine:
             self._get_up("Knopf „Aufgestanden“", now.timestamp())
         return self._events
 
-    def set_guest(self, guest: bool) -> None:
-        """A guest sensor that is still on wins: the house must not count as empty."""
-        self.memory.guest_manual = guest
+    def set_guest(self, guest: bool, until: str, by: str, now: datetime) -> None:
+        """Without a date it ends the next morning. A guest sensor that is on still wins."""
+        mem = self.memory
+        if not guest:
+            mem.guest_manual, mem.guest_until = False, None
+            return
+        ends = minutes_of(self.config.rules.guest_ends)
+        end = now.replace(hour=ends // 60, minute=ends % 60, second=0, microsecond=0)
+        if until:
+            day = date.fromisoformat(until)
+            if day < now.date():
+                raise ValueError("Das Datum liegt in der Vergangenheit")
+            end = end.replace(year=day.year, month=day.month, day=day.day, hour=23, minute=59)
+        else:
+            end += timedelta(days=1)
+        mem.guest_manual, mem.guest_manual_at, mem.guest_by = True, now.timestamp(), by
+        mem.guest_long = bool(until)
+        mem.guest_until = end.timestamp()
 
     def set_vacation(self, on: bool, until: str, now: datetime) -> list[Event]:
         """Starts when everybody is gone. Without a date it ends with the first arrival."""

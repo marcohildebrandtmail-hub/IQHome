@@ -1,4 +1,4 @@
-/* IQHome 0.1.0 · colours and building blocks, same family as IQLight.
+/* IQHome 0.2.0 · colours and building blocks, same family as IQLight.
  * Uses the real Home Assistant theme surfaces, so light and dark both work. */
 export const DESIGN_CSS = `
 :host {
@@ -124,13 +124,15 @@ input[type="text"], input[type="search"], input[type="number"], input[type="time
 select option { background: var(--iq-surface); color: var(--iq-ink); }
 textarea { min-height: 130px; font: 12px/1.4 ui-monospace, monospace; resize: vertical; }
 
-.switch-row { display: flex; align-items: center; gap: 12px; width: 100%; border: none; background: none; padding: 0; text-align: left; min-height: 42px; }
-.switch-row > span:first-child { margin-right: auto; }
-.switch-row::after {
-  content: ""; flex: none; width: 44px; height: 26px; border-radius: 30px;
+/* Only the switch itself reacts, never the text next to it. */
+.switch-row { display: flex; align-items: center; gap: 12px; min-height: 42px; }
+.switch-row > :first-child { flex: 1; min-width: 0; }
+.switch { flex: none; border: none; background: none; padding: 9px 0; }
+.switch::after {
+  content: ""; display: block; width: 44px; height: 26px; border-radius: 30px;
   background: radial-gradient(circle at 13px 50%, white 9px, transparent 10px), #77828f;
 }
-.switch-row[aria-checked="true"]::after { background: radial-gradient(circle at 31px 50%, white 9px, transparent 10px), var(--iq-primary); }
+.switch[aria-checked="true"]::after { background: radial-gradient(circle at 31px 50%, white 9px, transparent 10px), var(--iq-primary); }
 
 details.box { border: 1px solid var(--iq-line); border-radius: 16px; background: var(--iq-surface); box-shadow: var(--iq-shadow); margin-bottom: 10px; }
 details.box > summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px; }
@@ -152,6 +154,13 @@ details[open] > summary .box-arrow { transform: rotate(180deg); }
 .sub-head { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 12px; }
 .sub-head .field { flex: 1; }
 
+.checks { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; }
+.check input { width: 19px; height: 19px; }
+details.more { margin-top: 14px; border-top: 1px solid var(--iq-line); }
+details.more > summary { list-style: none; display: flex; align-items: center; gap: 6px; min-height: 42px; font-size: 13px; font-weight: 600; color: var(--iq-muted); }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more[open] > summary ha-icon { transform: rotate(180deg); }
 .entities { display: grid; gap: 5px; margin-bottom: 8px; }
 .entity { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 4px 4px 12px; background: var(--iq-soft); border-radius: 11px; font-size: 13px; }
 .entity > span:first-child { flex: 1; min-width: 0; }
