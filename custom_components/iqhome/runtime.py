@@ -7,12 +7,14 @@ call a service: a test makes sure of that.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
@@ -25,14 +27,32 @@ from homeassistant.util import dt as dt_util
 from . import engine as brain
 from . import plan
 from .companions import companion_info
-from .const import AWAY, HOME, HOUSE_STATE_NAMES, NIGHT, SIGNAL_UPDATE, VACATION, VERSION
-from .models import Configuration
-from .signals import build_signals, read_old_state
+from .compare import GUEST, HOUSE, PERSON
+from .const import (
+    GONE,
+    HOME,
+    HOUSE_STATE_NAMES,
+    NIGHT,
+    PLACE_NAMES,
+    PRESENT,
+    SIGNAL_UPDATE,
+    VACATION,
+    VERSION,
+)
+from .devices import Bundle, DeviceWatch
+from .models import Configuration, Person
+from .phones import LABELS, app_phones, find_sources, network_devices, paired_devices
+from .presence import PersonSignals, evidence
+from .signals import Network, Sources, any_sign, build_signals, read_old_state
 from .store import IQHomeStore
 
-TICK = timedelta(minutes=1)
+TICK = timedelta(seconds=20)
 CHECK_AFTER_SECONDS = 120
-STILL_MOVING_SECONDS = 120
+# A phone or the router can bring new sensors at any time.
+LOOK_FOR_PHONES_SECONDS = 300
+REGISTRY_QUIET_SECONDS = 5
+SAVE_STATE_SECONDS = 60
+SOURCES_OF_CHANGES = ("automation_triggered", "script_started")
 
 
 class IQHomeRuntime:
@@ -45,17 +65,32 @@ class IQHomeRuntime:
         self.ready = False
         self.stopped = False
         self.revision = 0
-        self.old_state: str | None = None
+        # What the existing automations think: topic → state.
+        self.old_states: dict[str, str] = {}
+        self.sources: dict[str, Sources] = {}
+        self.devices = DeviceWatch()
+        self.signals = brain.Signals()
         self._unsub_states: CALLBACK_TYPE | None = None
+        self._unsub_devices: CALLBACK_TYPE | None = None
         self._unsub_check: CALLBACK_TYPE | None = None
+        self._unsub_look: CALLBACK_TYPE | None = None
         self._unsubs: list[CALLBACK_TYPE] = []
         self._shown: Any = None
+        self._shown_evidence: dict[str, list[dict[str, object]]] = {}
         self._saved_state: dict[str, Any] | None = None
+        self._saved_at = 0.0
+        self._looked_at = 0.0
+        # Positions up to here were only restored by the start of Home Assistant.
+        self._restored_until = 0.0
+        # What the devices should do after the last change of the house.
+        self._expected: list[dict[str, Any]] = []
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
         self.config, memory, self.journal, self.comparison = await self.store.async_load()
         self.engine = brain.Engine(self.config, memory)
+        if self.hass.state is not CoreState.running:
+            self._restored_until = float("inf")
         self._unsubs.append(async_at_started(self.hass, self._begin))
 
     async def _begin(self, _hass: HomeAssistant) -> None:
@@ -63,9 +98,15 @@ class IQHomeRuntime:
         if self.stopped or self.ready:
             return
         self.ready = True
+        if self._restored_until:
+            self._restored_until = dt_util.utcnow().timestamp()
+        self._look_for_phones()
         self._watch()
         self._unsubs += [
             async_track_time_interval(self.hass, self._tick, TICK),
+            *(self.hass.bus.async_listen(name, self._source) for name in SOURCES_OF_CHANGES),
+            self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._registry_changed),
+            self.hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._registry_changed),
             self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._before_stop),
         ]
         self._log("system", "IQHome liest mit", f"Version {VERSION}")
@@ -76,11 +117,17 @@ class IQHomeRuntime:
         if self.stopped:
             return
         self.stopped = True
-        for unsub in (*self._unsubs, self._unsub_states, self._unsub_check):
+        for unsub in (
+            *self._unsubs,
+            self._unsub_states,
+            self._unsub_devices,
+            self._unsub_check,
+            self._unsub_look,
+        ):
             if unsub is not None:
                 unsub()
         self._unsubs.clear()
-        self._unsub_states = self._unsub_check = None
+        self._unsub_states = self._unsub_devices = self._unsub_check = self._unsub_look = None
         if self.ready:
             await self.store.async_flush(self._state_data(), self._journal_data())
 
@@ -90,13 +137,48 @@ class IQHomeRuntime:
         self.store.save_journal(self._journal_data)
 
     def _watch(self) -> None:
-        if self._unsub_states is not None:
-            self._unsub_states()
-            self._unsub_states = None
-        if entities := self.config.signal_entities():
+        for unsub in (self._unsub_states, self._unsub_devices):
+            if unsub is not None:
+                unsub()
+        self._unsub_states = self._unsub_devices = None
+        entities = self.config.signal_entities()
+        entities.update(*(item.entities() for item in self.sources.values()))
+        if entities:
             self._unsub_states = async_track_state_change_event(
                 self.hass, sorted(entities), self._changed
             )
+        devices = {eid for group in self.config.groups for eid in group.entities}
+        if devices:
+            self._unsub_devices = async_track_state_change_event(
+                self.hass, sorted(devices), self._device_changed
+            )
+
+    @callback
+    def _look_for_phones(self) -> bool:
+        """Which sensors belong to whom. True when something is new."""
+        self._looked_at = dt_util.now().timestamp()
+        sources = find_sources(self.hass, self.config)
+        if sources == self.sources:
+            return False
+        self.sources = sources
+        return True
+
+    @callback
+    def _registry_changed(self, _event: Event) -> None:
+        """Many changes come at once, for example when an integration is loaded."""
+        if self._unsub_look is not None:
+            return
+
+        @callback
+        def look(_now: Any) -> None:
+            self._unsub_look = None
+            if self.stopped or not self._look_for_phones():
+                return
+            self._watch()
+            self.evaluate()
+            self.publish()
+
+        self._unsub_look = async_call_later(self.hass, REGISTRY_QUIET_SECONDS, look)
 
     @callback
     def _changed(self, _event: Event) -> None:
@@ -104,7 +186,44 @@ class IQHomeRuntime:
 
     @callback
     def _tick(self, _now: Any) -> None:
+        now = dt_util.now().timestamp()
+        if now - self._looked_at >= LOOK_FOR_PHONES_SECONDS and self._look_for_phones():
+            self._watch()
+        self._log_real_changes(now)
         self.evaluate()
+
+    # ------------------------------------------------------ what really happens
+    @callback
+    def _source(self, event: Event) -> None:
+        name = event.data.get("name") or event.data.get("entity_id") or "Automatisierung"
+        self.devices.automation_started(event.context.id, str(name))
+
+    @callback
+    def _device_changed(self, event: Event) -> None:
+        before, after = event.data["old_state"], event.data["new_state"]
+        if before is None or after is None or self.stopped:
+            return
+        if self.devices.changed(
+            after.last_changed.timestamp(), after.entity_id, before.state, after.state,
+            event.context,
+        ):
+            self.store.save_journal(self._journal_data)
+
+    def _log_real_changes(self, ts: float) -> None:
+        for bundle, groups in self.devices.finished(self.config, ts):
+            for kind in ("secure", "real"):
+                if items := [item for item in groups if item["secure"] == (kind == "secure")]:
+                    self._log_bundle(kind, bundle, items)
+
+    def _log_bundle(self, kind: str, bundle: Bundle, items: list[dict[str, Any]]) -> None:
+        parts = [
+            f"{item['group']} {word} ({len(item[side])})"
+            for item in items
+            for side, word in zip(("on", "off"), item["words"], strict=True)
+            if item[side]
+        ]
+        self.journal.add(bundle.start, kind, ", ".join(parts), bundle.by, groups=items)
+        self.store.save_journal(self._journal_data)
 
     # --------------------------------------------------------------- evaluation
     def _read(self, entity_id: str) -> str | None:
@@ -116,24 +235,54 @@ class IQHomeRuntime:
         if not self.ready or self.stopped:
             return
         now = dt_util.now()
-        get = self.hass.states.get
-        home = (self.hass.config.latitude, self.hass.config.longitude)
-        moved_at = self.engine.memory.quiet_at
-        events = self.engine.evaluate(build_signals(self.config, get, home), now)
-        self._handle(events, moved_at)
+        self.signals = self._read_signals(now.timestamp())
+        self._handle(self.engine.evaluate(self.signals, now))
         self._compare(now)
-        if (state := self._state_data()) != self._saved_state:
-            self._saved_state = state
-            self.store.save_state(self._state_data)
+        self._save_state(now.timestamp())
         self._publish_changes()
 
-    def _handle(self, events: list[brain.Event], moved_at: float | None = None) -> None:
+    def _read_signals(self, ts: float) -> brain.Signals:
+        learned = self.engine.memory.learned.get("routers", {})
+        network = Network(
+            names=self.engine.known("names"),
+            routers=self.engine.known("routers"),
+            foreign={router for router, seconds in learned.items() if seconds < 0},
+        )
+        home = (self.hass.config.latitude, self.hass.config.longitude)
+        get = self.hass.states.get
+        signals = build_signals(self.config, self.sources, get, home, network, ts)
+        for seen in signals.persons.values():
+            if seen.position_at is not None and seen.position_at <= self._restored_until:
+                seen.position_at = None  # looks new, but nobody knows how old it is
+        return signals
+
+    def _save_state(self, ts: float) -> None:
+        """Motion changes the memory all the time. What matters is saved at once."""
+        state = self._state_data()
+        if state == self._saved_state:
+            return
+        if ts - self._saved_at >= SAVE_STATE_SECONDS or self._signature() != self._shown:
+            self._saved_state, self._saved_at = state, ts
+            self.store.save_state(self._state_data)
+
+    def _handle(self, events: list[brain.Event]) -> None:
         for event in events:
             data = {k: v for k, v in event.data.items() if k != "before"}
             steps: list[plan.Step] = []
             hints: list[str] = []
             if event.kind == "house":
-                steps, hints = self._plan(event.data["before"], event.data["state"], moved_at)
+                before, state = event.data["before"], event.data["state"]
+                steps, hints = self._plan(before, state)
+                wanted = (
+                    plan.return_actions(self.config, before)
+                    if state == HOME
+                    else plan.leave_actions(self.config, state)
+                )
+                self.devices.stop_waiting()
+                self._expected = self.devices.expect(
+                    self.config, steps, wanted, dt_util.now().timestamp()
+                )
+                data["real"] = self._expected
             elif event.kind == "approach":
                 steps = plan.return_plan(
                     self.config, VACATION, set(self.engine.memory.was_on), self._read, approach=True
@@ -144,9 +293,7 @@ class IQHomeRuntime:
                 data["hints"] = hints
             self._log(event.kind, event.text, event.why, **data)
 
-    def _plan(
-        self, before: str, state: str, moved_at: float | None
-    ) -> tuple[list[plan.Step], list[str]]:
+    def _plan(self, before: str, state: str) -> tuple[list[plan.Step], list[str]]:
         """What would happen with the devices, and what somebody should know."""
         if self._unsub_check is not None:
             self._unsub_check()
@@ -165,13 +312,6 @@ class IQHomeRuntime:
         if before in (HOME, NIGHT):
             if contacts := plan.open_contacts(self.config, self._read):
                 hints.append(f"Offen: {', '.join(self.name_of(eid) for eid in contacts)}")
-        if (
-            state == AWAY
-            and before in (HOME, NIGHT)
-            and moved_at is not None
-            and dt_util.now().timestamp() - moved_at < STILL_MOVING_SECONDS
-        ):
-            hints.append("Drinnen war gerade noch Bewegung. Würde fragen, ob noch jemand da ist.")
         self._unsub_check = async_call_later(
             self.hass, CHECK_AFTER_SECONDS, self._make_check(state)
         )
@@ -195,17 +335,49 @@ class IQHomeRuntime:
 
         return check
 
-    def _compare(self, now: Any) -> None:
-        old = read_old_state(self.config, self.hass.states.get)
-        if old is not None and old != self.old_state:
-            if self.old_state is not None:
-                self._log(
-                    "old", f"Bisherige Automatik: {HOUSE_STATE_NAMES[old]}", "", state=old
-                )
-            self.old_state = old
-        memory = self.engine.memory
-        if self.comparison.update(old, memory.house, memory.house_why, now):
-            self.store.save_journal(self._journal_data)
+    def _topics(self) -> list[tuple[str, str, str | None, str | None, str]]:
+        """(key, name, old automations, IQHome, why) for everything that can be compared."""
+        memory, get = self.engine.memory, self.hass.states.get
+
+        def there(value: bool | None) -> str | None:
+            return None if value is None else (PRESENT if value else GONE)
+
+        out = []
+        if self.config.compare.configured:
+            old = read_old_state(self.config, get)
+            out.append((HOUSE, "Haus", old, memory.house, memory.house_why))
+        for person in self.config.everybody():
+            if person.old_signs:
+                mem = memory.persons[person.id]
+                state = mem.state if mem.state in (PRESENT, GONE) else None
+                old = there(any_sign(person.old_signs, get))
+                out.append((f"{PERSON}{person.id}", person.name, old, state, mem.why))
+        if self.config.compare.guest:
+            old = there(any_sign(self.config.compare.guest, get))
+            why = memory.guest_why if memory.guest else ""
+            out.append((GUEST, "Besuch", old, there(memory.guest), why))
+        return out
+
+    def _compare(self, now: datetime) -> None:
+        topics = self._topics()
+        self.comparison.keep(topic[0] for topic in topics)
+        for key, name, old, new, why in topics:
+            if old is not None and old != self.old_states.get(key):
+                if key in self.old_states:
+                    self._log_old(key, name, old)
+                self.old_states[key] = old
+            for record in self.comparison.update(key, old, new, why, now):
+                if key == HOUSE and record.iq == now.timestamp():
+                    record.devices = self._expected
+                self.store.save_journal(self._journal_data)
+
+    def _log_old(self, key: str, name: str, old: str) -> None:
+        if key == HOUSE:
+            self._log("old", f"Bisherige Automatik: {HOUSE_STATE_NAMES[old]}", state=old)
+        else:
+            topic = "guest" if key == GUEST else "persons"
+            word = "da" if old == PRESENT else "weg"
+            self._log("old", f"Bisherige Automatik: {name} ist {word}", topic=topic)
 
     # ------------------------------------------------------------------ storage
     def _state_data(self) -> dict[str, Any]:
@@ -233,6 +405,7 @@ class IQHomeRuntime:
         self.revision += 1
         self.engine.set_config(config)
         if self.ready:
+            self._look_for_phones()
             self._watch()
         self.evaluate()
         self.publish()
@@ -252,10 +425,15 @@ class IQHomeRuntime:
         self._need_ready()
         self._press(self.engine.press_wake(dt_util.now()))
 
-    def set_guest(self, guest: bool) -> None:
+    def set_guest(self, guest: bool, until: str = "", by: str = "") -> None:
         self._need_ready()
-        self.engine.set_guest(guest)
+        self.engine.set_guest(guest, until, by, dt_util.now())
         self._press([])
+
+    def correct_person(self, person_id: str, present: bool) -> None:
+        self._need_ready()
+        state = PRESENT if present else GONE
+        self._press(self.engine.correct(person_id, state, self.signals, dt_util.now()))
 
     def set_vacation(self, on: bool, until: str = "") -> None:
         self._need_ready()
@@ -268,25 +446,67 @@ class IQHomeRuntime:
     # ----------------------------------------------------------------- frontend
     @callback
     def publish(self) -> None:
-        self._shown = self._signature()
+        self._shown, self._shown_evidence = self._signature(), self._evidence()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 
     def _signature(self) -> Any:
         last = self.journal.entries[-1]["id"] if self.journal.entries else 0
-        people = [(p.state, p.why) for p in self.engine.memory.persons.values()]
-        return last, people, self.old_state, len(self.comparison.differences)
+        memory = self.engine.memory
+        people = [(p.state, p.place, p.why, p.odd, p.fixed) for p in memory.persons.values()]
+        guest = (memory.guest, memory.guest_manual, memory.guest_until)
+        return last, people, guest, dict(self.old_states), len(self.comparison.records)
 
     def _publish_changes(self) -> None:
         """Motion sensors change all the time, but the page only needs what it shows."""
-        if self._signature() != self._shown:
+        if self._signature() != self._shown or self._evidence() != self._shown_evidence:
             self.publish()
+
+    def _evidence(self) -> dict[str, list[dict[str, object]]]:
+        ts = dt_util.now().timestamp()
+        return {
+            person.id: evidence(self.signals.persons.get(person.id, PersonSignals()), ts)
+            for person in self.config.everybody()
+        }
+
+    def _person(self, person: Person, signs: list[dict[str, object]]) -> dict[str, Any]:
+        mem = self.engine.memory.persons[person.id]
+        sources = self.sources.get(person.id, Sources())
+        return {
+            "id": person.id,
+            "name": person.name,
+            "state": mem.state,
+            "since": mem.since,
+            "place": mem.place,
+            "place_name": PLACE_NAMES.get(mem.place, ""),
+            "why": mem.why,
+            "odd": mem.odd,
+            "fixed": bool(mem.fixed),
+            "evidence": signs,
+            "phones": [
+                {"name": phone.name, "missing": [LABELS[item] for item in phone.missing]}
+                for phone in sources.phones
+            ],
+            "trackers": len(sources.trackers),
+        }
 
     def name_of(self, entity_id: str) -> str:
         state = self.hass.states.get(entity_id)
         return entity_id if state is None else state.name
 
+    def _found(self) -> dict[str, Any]:
+        """What Home Assistant offers for the settings page."""
+        house = self.config.house
+        return {
+            "phones": app_phones(self.hass),
+            "network": network_devices(self.hass),
+            "bluetooth": paired_devices(self.hass, self.sources),
+            "wifi_names": sorted(self.engine.known("names") - set(house.wifi_names)),
+            "routers": len(self.engine.known("routers") - set(house.router_ids)),
+        }
+
     def snapshot(self) -> dict[str, Any]:
         memory = self.engine.memory
+        signs = self._evidence()
         return {
             "version": VERSION,
             "ready": self.ready,
@@ -299,19 +519,9 @@ class IQHomeRuntime:
                 "why": memory.house_why,
                 "walk_since": memory.walk_since,
             },
-            "old_state": self.old_state,
-            "persons": [
-                {
-                    "id": person.id,
-                    "name": person.name,
-                    "state": mem.state,
-                    "since": mem.since,
-                    "why": mem.why,
-                    "conflict": bool(mem.conflict),
-                }
-                for person in self.config.persons
-                if (mem := memory.persons.get(person.id)) is not None
-            ],
+            "old_states": self.old_states,
+            "persons": [self._person(person, signs[person.id]) for person in self.config.persons],
+            "guests": [self._person(person, signs[person.id]) for person in self.config.guests],
             "children": [
                 {"id": child.id, "name": child.name, "asleep": mem.asleep, "since": mem.since}
                 for child in self.config.children
@@ -322,9 +532,12 @@ class IQHomeRuntime:
                 "manual": memory.guest_manual,
                 "signal": memory.guest_signal,
                 "since": memory.guest_since,
+                "why": memory.guest_why if memory.guest else "",
+                "until": memory.guest_until,
             },
             "vacation": {"planned": memory.vacation_manual, "until": memory.vacation_until},
             "comparison": self.comparison.summary(),
+            "found": self._found(),
             "companions": companion_info(self.hass),
             "last_change": next(
                 (entry for entry in reversed(self.journal.entries) if entry["kind"] == "house"),

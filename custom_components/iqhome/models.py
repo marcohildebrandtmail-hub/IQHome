@@ -36,7 +36,8 @@ RETURNS = {
 }
 PLANNED_STATES = (AWAY, NIGHT, VACATION)
 
-SIGN_TESTS = ("on", "off", "is", "is_not", "above", "below")
+SIGN_TESTS = ("on", "off", "is", "is_not", "above", "below", "contains")
+_MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _ENTITY = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
@@ -123,17 +124,31 @@ def _signs(value: Any) -> list[Sign]:
     return [sign for item in _dicts(value) if (sign := Sign.from_dict(item)) is not None]
 
 
+def _macs(value: Any) -> list[str]:
+    out = [item.lower().replace("-", ":") for item in _texts(value)]
+    return [item for item in out if _MAC.match(item)]
+
+
 @dataclass
 class Person:
+    """Somebody who lives here, or a visitor IQHome shall recognise."""
+
     id: str
     name: str
-    # Phone's WLAN: a sensor with the network name, or a tracker of the router (home / on).
+    # Phones with the Home Assistant app (device ids). IQHome finds their sensors itself.
+    # The first one counts, the others only when it reports nothing.
+    phones: list[str] = field(default_factory=list)
+    # Phones without the app: their address in the home network, seen by the router.
+    macs: list[str] = field(default_factory=list)
+    # Signs that this phone is in the home network, e.g. a ping sensor.
+    network_signs: list[Sign] = field(default_factory=list)
+    # Signs that exactly this person is at the house, e.g. a receiver at the door.
+    here_signs: list[Sign] = field(default_factory=list)
+    # How the existing automations see this person. Only used to compare.
+    old_signs: list[Sign] = field(default_factory=list)
+    # By hand, for phones IQHome does not know itself.
     wifi_entity: str = ""
-    wifi_names: list[str] = field(default_factory=list)
-    # Optional: identifier (BSSID) of the router the phone is connected to.
     router_entity: str = ""
-    router_ids: list[str] = field(default_factory=list)
-    # Tracker with coordinates, or a sensor with the distance to home.
     location_entity: str = ""
 
     @classmethod
@@ -141,11 +156,72 @@ class Person:
         return cls(
             id=_text(data.get("id")) or new_id(),
             name=_text(data.get("name")) or "Person",
+            phones=_texts(data.get("phones")),
+            macs=_macs(data.get("macs")),
+            network_signs=_signs(data.get("network_signs")),
+            here_signs=_signs(data.get("here_signs")),
+            old_signs=_signs(data.get("old_signs")),
             wifi_entity=_entity(data.get("wifi_entity")),
-            wifi_names=_texts(data.get("wifi_names")),
             router_entity=_entity(data.get("router_entity")),
-            router_ids=[item.lower() for item in _texts(data.get("router_ids"))],
             location_entity=_entity(data.get("location_entity")),
+        )
+
+    def signs(self) -> list[Sign]:
+        return [*self.network_signs, *self.here_signs, *self.old_signs]
+
+
+@dataclass
+class Car:
+    """A car that tells when somebody drives away."""
+
+    id: str
+    name: str
+    # Name of the car in the Bluetooth list of the phones.
+    bluetooth: list[str] = field(default_factory=list)
+    # On while the car drives or the ignition is on.
+    driving: list[Sign] = field(default_factory=list)
+    # Its position. The phone sometimes forgets to report, the car does not.
+    location_entity: str = ""
+    # Who usually drives it.
+    drivers: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Car:
+        return cls(
+            id=_text(data.get("id")) or new_id(),
+            name=_text(data.get("name")) or "Auto",
+            bluetooth=_texts(data.get("bluetooth")),
+            driving=_signs(data.get("driving")),
+            location_entity=_entity(data.get("location_entity")),
+            drivers=_texts(data.get("drivers")),
+        )
+
+
+@dataclass
+class HouseSigns:
+    """What the house itself knows about people coming, going and still being inside."""
+
+    # Your WLAN. IQHome learns the names and the routers by itself, this adds to it.
+    wifi_names: list[str] = field(default_factory=list)
+    router_ids: list[str] = field(default_factory=list)
+    # Contacts of the doors to the outside, garage included.
+    doors: list[str] = field(default_factory=list)
+    # Person detection of the cameras around the house.
+    cameras: list[str] = field(default_factory=list)
+    # Motion sensors inside.
+    motion: list[str] = field(default_factory=list)
+    # Vacuum robots trigger motion sensors too. While one drives, motion proves nothing.
+    robots: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> HouseSigns:
+        return cls(
+            wifi_names=_texts(data.get("wifi_names")),
+            router_ids=_macs(data.get("router_ids")),
+            doors=_entities(data.get("doors")),
+            cameras=_entities(data.get("cameras")),
+            motion=_entities(data.get("motion")),
+            robots=_entities(data.get("robots")),
         )
 
 
@@ -166,13 +242,19 @@ class Child:
 
 @dataclass
 class Rules:
-    """Times and distances. The defaults are the ones from the concept."""
+    """Times and distances."""
 
-    home_radius_km: float = 5.0
-    # 0: only the WLAN brings somebody home. Above 0: being this close is enough.
-    arrival_radius_m: float = 0.0
+    # As far as the garden goes. Somebody this close is at the house.
+    yard_m: float = 100.0
+    # Up to here somebody only went for a walk around the block.
     away_distance_m: float = 500.0
     away_minutes: float = 2.0
+    # Phones without the app: this long without the network means gone.
+    network_minutes: float = 10.0
+    # Everybody is gone, but somebody still moved inside: wait for this much silence.
+    still_minutes: float = 30.0
+    # „Besuch“ switched on by hand ends at this time the next morning.
+    guest_ends: str = "10:00"
     night_from: str = "21:00"
     wake_from: str = "05:00"
     quiet_minutes: float = 9.0
@@ -184,13 +266,12 @@ class Rules:
         d = cls()
         away_distance = _number(data.get("away_distance_m"), d.away_distance_m, 50, 20000)
         return cls(
-            home_radius_km=_number(data.get("home_radius_km"), d.home_radius_km, 0.1, 100),
-            # Never larger than the distance for leaving, otherwise a person would flicker.
-            arrival_radius_m=_number(
-                data.get("arrival_radius_m"), d.arrival_radius_m, 0, away_distance
-            ),
+            yard_m=_number(data.get("yard_m"), min(d.yard_m, away_distance), 10, away_distance),
             away_distance_m=away_distance,
             away_minutes=_number(data.get("away_minutes"), d.away_minutes, 0, 120),
+            network_minutes=_number(data.get("network_minutes"), d.network_minutes, 1, 240),
+            still_minutes=_number(data.get("still_minutes"), d.still_minutes, 5, 240),
+            guest_ends=_time(data.get("guest_ends"), d.guest_ends),
             night_from=_time(data.get("night_from"), d.night_from),
             wake_from=_time(data.get("wake_from"), d.wake_from),
             quiet_minutes=_number(data.get("quiet_minutes"), d.quiet_minutes, 1, 120),
@@ -229,6 +310,7 @@ class Compare:
     away: list[Sign] = field(default_factory=list)
     night: list[Sign] = field(default_factory=list)
     vacation: list[Sign] = field(default_factory=list)
+    guest: list[Sign] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Compare:
@@ -236,6 +318,7 @@ class Compare:
             away=_signs(data.get("away")),
             night=_signs(data.get("night")),
             vacation=_signs(data.get("vacation")),
+            guest=_signs(data.get("guest")),
         )
 
     @property
@@ -306,9 +389,22 @@ def starter_groups() -> list[DeviceGroup]:
     ]
 
 
+def _house_part(data: dict[str, Any], house: dict[str, Any]) -> dict[str, Any]:
+    """Until 0.1 every person had an own list of WLAN names and routers."""
+    house = dict(house)
+    for key in ("wifi_names", "router_ids"):
+        old = [text for item in _dicts(data.get("persons")) for text in _texts(item.get(key))]
+        house[key] = [*_texts(house.get(key)), *old]
+    return house
+
+
 @dataclass
 class Configuration:
     persons: list[Person] = field(default_factory=list)
+    # Known visitors: they are recognised, but nobody waits for them.
+    guests: list[Person] = field(default_factory=list)
+    cars: list[Car] = field(default_factory=list)
+    house: HouseSigns = field(default_factory=HouseSigns)
     children: list[Child] = field(default_factory=list)
     guest_signs: list[Sign] = field(default_factory=list)
     openings: list[str] = field(default_factory=list)
@@ -328,6 +424,9 @@ class Configuration:
 
         config = cls(
             persons=[Person.from_dict(item) for item in _dicts(data.get("persons"))],
+            guests=[Person.from_dict(item) for item in _dicts(data.get("guests"))],
+            cars=[Car.from_dict(item) for item in _dicts(data.get("cars"))],
+            house=HouseSigns.from_dict(_house_part(data, part("house"))),
             children=[Child.from_dict(item) for item in _dicts(data.get("children"))],
             guest_signs=_signs(data.get("guest_signs")),
             openings=_entities(data.get("openings")),
@@ -344,7 +443,8 @@ class Configuration:
         return config
 
     def _unique_ids(self) -> None:
-        for items in (self.persons, self.children, self.groups):
+        # Persons and visitors share one memory.
+        for items in ([*self.persons, *self.guests], self.children, self.cars, self.groups):
             seen: set[str] = set()
             for item in items:
                 if item.id in seen:
@@ -359,11 +459,20 @@ class Configuration:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+    def everybody(self) -> list[Person]:
+        return [*self.persons, *self.guests]
+
     def signal_entities(self) -> set[str]:
         """Every entity whose change can change what IQHome thinks."""
         out: set[str] = set()
-        for person in self.persons:
+        for person in self.everybody():
             out.update((person.wifi_entity, person.router_entity, person.location_entity))
+            out.update(sign.entity_id for sign in person.signs())
+        for car in self.cars:
+            out.update(sign.entity_id for sign in car.driving)
+            out.add(car.location_entity)
+        house = self.house
+        out.update(house.doors, house.cameras, house.motion, house.robots)
         for child in self.children:
             out.update(sign.entity_id for sign in child.signs)
         night = self.night

@@ -1,22 +1,22 @@
-/* IQHome 0.1.0 · sidebar page, plain ES modules, no build step */
-import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.1.0";
-import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.1.0";
-import { bindForm } from "./iqhome-form.js?v=0.1.0";
+/* IQHome 0.2.0 · sidebar page, plain ES modules, no build step */
+import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.2.0";
+import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.2.0";
+import { bindForm } from "./iqhome-form.js?v=0.2.0";
 import {
-  HISTORY_CSS, bindLog, refreshLog, renderCompare, renderLog,
-} from "./iqhome-history.js?v=0.1.0";
-import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.1.0";
-import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.1.0";
-import { clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.1.0";
+  HISTORY_CSS, bindCompare, bindLog, refreshLog, renderCompare, renderLog,
+} from "./iqhome-history.js?v=0.2.0";
+import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.2.0";
+import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.2.0";
+import { clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.2.0";
 
-const FRONTEND_VERSION = "0.1.0";
-const PANEL_TAG = "iqhome-panel-0-1-0";
+const FRONTEND_VERSION = "0.2.0";
+const PANEL_TAG = "iqhome-panel-0-2-0";
 
 const TABS = {
   start: { name: "Start", icon: "mdi:home-heart", render: renderStart, bind: bindStart },
   devices: { name: "Geräte", icon: "mdi:power-plug-outline", render: renderDevices, bind: bindDevices, form: true },
   rules: { name: "Regeln", icon: "mdi:tune-variant", render: renderRules, bind: bindRules, form: true },
-  compare: { name: "Vergleich", icon: "mdi:compare", render: renderCompare },
+  compare: { name: "Vergleich", icon: "mdi:compare", render: renderCompare, bind: bindCompare },
   log: { name: "Protokoll", icon: "mdi:history", render: renderLog, bind: bindLog },
 };
 
@@ -74,7 +74,7 @@ class IQHomePanel extends HTMLElement {
       if (!this._dirty && before.revision !== state.revision) this._render();
     } else if (this._tab === "log") {
       refreshLog(this);
-    } else if (this.shadowRoot.activeElement?.id !== "vacation-until") {
+    } else if (!["vacation-until", "guest-until"].includes(this.shadowRoot.activeElement?.id)) {
       this._render();
     }
   }

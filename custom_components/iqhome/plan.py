@@ -126,6 +126,19 @@ def return_plan(
     return steps
 
 
+def leave_actions(config: Configuration, state: str) -> dict[str, tuple[str, bool]]:
+    """group id → (action, False). Which real switching belongs to this change."""
+    return {group.id: (group.action(state), False) for group in config.groups}
+
+
+def return_actions(config: Configuration, before: str) -> dict[str, tuple[str, bool]]:
+    return {
+        group.id: (group.action(before), True)
+        for group in config.groups
+        if group.returns in ("arrival", "previous", "approach")
+    }
+
+
 def still_open(config: Configuration, state: str, read: Read) -> list[Step]:
     """Control after a change: which devices are not where they should be?"""
     steps = []

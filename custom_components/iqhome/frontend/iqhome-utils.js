@@ -1,4 +1,4 @@
-/* IQHome 0.1.0 · helpers without a page, all testable with Node */
+/* IQHome 0.2.0 · helpers without a page, all testable with Node */
 
 export const HOUSE = {
   zu_hause: { name: "Zu Hause", icon: "mdi:home-heart" },
@@ -35,6 +35,16 @@ export const TESTS = {
   is_not: "ist nicht",
   above: "über",
   below: "unter",
+  contains: "enthält",
+};
+/** Where a person is. Badge: short, look: colour. */
+export const PLACES = {
+  im_haus: { text: "da", badge: "good" },
+  am_haus: { text: "draußen am Haus", badge: "good" },
+  in_der_naehe: { text: "in der Nähe", badge: "info" },
+  kommt_heim: { text: "gleich da", badge: "info" },
+  unterwegs: { text: "weg", badge: "" },
+  unbekannt: { text: "unbekannt", badge: "warn" },
 };
 export const NOT_READABLE = ["unavailable", "unknown"];
 
@@ -70,6 +80,11 @@ export function options(map, current) {
     .join("");
 }
 
+/** "Anna, Ben und Kim" */
+export function joinNames(names) {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} und ${names[names.length - 1]}`;
+}
+
 export function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -84,12 +99,13 @@ export function clock(ts) {
   return new Date(ts * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 }
 
-/** "Heute", "Gestern" or "Sa., 19.12." */
+/** "Heute", "Gestern", "Morgen" or "Sa., 19.12." */
 export function dayLabel(ts, now = new Date()) {
   const date = new Date(ts * 1000);
   const day = startOfDay(date).getTime();
   if (day === startOfDay(now).getTime()) return "Heute";
   if (day === startOfDay(now, -1).getTime()) return "Gestern";
+  if (day === startOfDay(now, 1).getTime()) return "Morgen";
   return date.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
 }
 
@@ -103,7 +119,7 @@ export function sinceText(ts, now = new Date()) {
 
 export function durationText(seconds) {
   const minutes = Math.max(0, Math.round(seconds / 60));
-  if (minutes < 60) return `${minutes} Min.`;
+  if (minutes < 60) return minutes ? `${minutes} Min.` : "unter 1 Min.";
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return minutes % 60 ? `${hours} Std. ${minutes % 60} Min.` : `${hours} Std.`;
   return `${Math.round(hours / 24)} Tage`;
@@ -203,12 +219,16 @@ export function newId() {
   return Array.from({ length: 10 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 }
 
-/** The value of a WLAN or router sensor, if it says something. */
-export function networkValue(hass, entityId) {
-  const value = String(hass?.states?.[entityId]?.state ?? "").trim();
-  if (!value || NOT_READABLE.includes(value) || value.startsWith("<")) return "";
-  if (["02:00:00:00:00:00", "00:00:00:00:00:00"].includes(value)) return "";
-  return value;
+/** "14:32:05" */
+export function clockSeconds(ts) {
+  if (!ts) return "–";
+  return new Date(ts * 1000).toLocaleTimeString("de-DE");
+}
+
+/** "Licht, Küche und 3 weitere" */
+export function shortList(names, limit = 6) {
+  if (names.length <= limit + 1) return names.join(", ");
+  return `${names.slice(0, limit).join(", ")} und ${names.length - limit} weitere`;
 }
 
 /** Text from a file or the clipboard → settings. Throws a readable error. */
@@ -219,25 +239,67 @@ export function parseSettings(text) {
   } catch {
     throw new Error("Das ist kein gültiger Text. Bitte die ganze Datei einfügen.");
   }
-  const known = ["persons", "children", "guest_signs", "openings", "rules", "night", "compare", "groups"];
+  const known = [
+    "persons", "guests", "cars", "house", "children", "guest_signs", "openings", "rules", "night", "compare", "groups",
+    "partial",
+  ];
   if (!data || typeof data !== "object" || Array.isArray(data) || !known.some((key) => key in data)) {
     throw new Error("Darin stehen keine Einstellungen von IQHome.");
   }
   return Object.fromEntries(known.filter((key) => key in data).map((key) => [key, data[key]]));
 }
 
+export function newPerson() {
+  return {
+    id: newId(), name: "", phones: [], macs: [], network_signs: [], here_signs: [], old_signs: [],
+    wifi_entity: "", router_entity: "", location_entity: "",
+  };
+}
+
+export function newCar() {
+  return { id: newId(), name: "", bluetooth: [], driving: [], location_entity: "", drivers: [] };
+}
+
+/** A file marked "partial" only adds to what is there: same id or same name is the same thing. */
+function addTo(current, incoming) {
+  const out = clone(current);
+  for (const item of incoming) {
+    const name = String(item.name || "").toLowerCase();
+    const index = out.findIndex((other) => other.id === item.id || (name && other.name.toLowerCase() === name));
+    if (index < 0) out.push(item);
+    else out[index] = { ...out[index], ...item, id: out[index].id };
+  }
+  return out;
+}
+
 /** What the page needs to draw a form, also when an imported file leaves parts out. */
-export function completeSettings(data, current) {
+export function completeSettings({ partial, ...data }, current) {
   const merged = { ...clone(current), ...clone(data) };
-  for (const part of ["rules", "night", "compare"]) {
+  for (const part of ["rules", "night", "compare", "house"]) {
     merged[part] = { ...clone(current[part]), ...(data[part] || {}) };
   }
-  for (const list of ["persons", "children", "guest_signs", "openings", "groups"]) {
+  for (const list of ["persons", "guests", "cars", "children", "guest_signs", "openings", "groups"]) {
     if (!Array.isArray(merged[list])) merged[list] = [];
+    else if (partial && ["persons", "guests", "cars", "children", "groups"].includes(list) && data[list]) {
+      merged[list] = addTo(current[list], clone(data[list]));
+    }
   }
-  merged.persons = merged.persons.map((person) => ({
-    id: newId(), name: "", wifi_entity: "", wifi_names: [], router_entity: "", router_ids: [], location_entity: "", ...person,
-  }));
+  if (partial) {
+    // The file may know people by another id than the page does.
+    const known = {};
+    for (const list of ["persons", "guests"]) {
+      for (const { id, name } of data[list] || []) {
+        known[id] = merged[list].find((other) => other.id === id || (name && other.name.toLowerCase() === name.toLowerCase()))?.id;
+      }
+    }
+    merged.cars = merged.cars.map((car) => ({ ...car, drivers: (car.drivers || []).map((id) => known[id] || id) }));
+    for (const [key, values] of Object.entries(data.house || {})) {
+      merged.house[key] = [...new Set([...current.house[key], ...values])];
+    }
+  }
+  merged.persons = merged.persons.map((person) => ({ ...newPerson(), ...person }));
+  merged.guests = merged.guests.map((person) => ({ ...newPerson(), ...person }));
+  merged.cars = merged.cars.map((car) => ({ ...newCar(), ...car }));
   merged.children = merged.children.map((child) => ({ id: newId(), name: "", signs: [], ...child }));
   merged.groups = merged.groups.map((group) => ({
     id: newId(), name: "", icon: "mdi:power-socket-de", entities: [], returns: "none", note: "", ...group,

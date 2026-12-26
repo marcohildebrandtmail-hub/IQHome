@@ -10,8 +10,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, PRESENT, SIGNAL_UPDATE, UNKNOWN
+from .const import DOMAIN, PLACE_NAMES, PRESENT, SIGNAL_UPDATE, UNKNOWN
 from .entity import IQHomeEntity
 from .runtime import IQHomeRuntime
 
@@ -28,7 +29,7 @@ async def async_setup_entry(
         wanted: dict[str, tuple[type[IQHomeBinarySensor], str, str]] = {
             "guest": (GuestSensor, "", "Besuch")
         }
-        for person in runtime.config.persons:
+        for person in runtime.config.everybody():
             wanted[f"person_{person.id}"] = (PersonSensor, person.id, f"{person.name} da")
         for child in runtime.config.children:
             wanted[f"child_{child.id}"] = (ChildSensor, child.id, f"{child.name} schläft")
@@ -81,7 +82,7 @@ class PersonSensor(IQHomeBinarySensor):
         memory = self._memory(self.runtime.engine.memory.persons)
         if memory is None:
             return {}
-        return {"grund": memory.why, "widerspruch": bool(memory.conflict)}
+        return {"grund": memory.why, "ort": PLACE_NAMES.get(memory.place), "auffällig": memory.odd}
 
 
 class ChildSensor(IQHomeBinarySensor):
@@ -99,3 +100,12 @@ class GuestSensor(IQHomeBinarySensor):
     @property
     def is_on(self) -> bool:
         return self.runtime.engine.memory.guest
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        memory = self.runtime.engine.memory
+        until = memory.guest_until if memory.guest_manual else None
+        return {
+            "grund": memory.guest_why if memory.guest else "",
+            "bis": dt_util.utc_from_timestamp(until) if until else None,
+        }

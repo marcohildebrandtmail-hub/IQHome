@@ -17,7 +17,7 @@ from .models import Configuration
 
 _LOGGER = logging.getLogger(__name__)
 
-STATE_DELAY = 15.0
+STATE_DELAY = 5.0
 JOURNAL_DELAY = 60.0
 
 

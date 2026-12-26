@@ -7,18 +7,27 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.iqhome.models import Configuration, Person, Sign
+from custom_components.iqhome.presence import NAME, NONE, OTHER, ROUTER, SOME_CAR
 from custom_components.iqhome.signals import (
+    HERE_SECONDS,
+    ROBOT_REST_SECONDS,
+    Network,
+    Phone,
+    Sources,
     any_sign,
     build_signals,
-    read_distance,
+    read_car,
+    read_network,
     read_old_state,
     read_person,
-    read_router,
-    read_wifi,
+    read_position,
 )
 from custom_components.iqhome.signals import test_sign as check_sign
 
 HOME = (52.0, 9.0)
+OURS, FOREIGN, OTHERS = "aa:bb:cc:dd:ee:ff", "ff:ff:ff:ff:ff:ff", "11:22:33:44:55:66"
+KNOWN = Network(names={"Heimnetz"}, routers={OURS}, foreign={FOREIGN})
+NOTHING = Configuration()
 
 
 def state(value: str, **attributes) -> SimpleNamespace:
@@ -29,85 +38,143 @@ def reader(states: dict):
     return states.get
 
 
-PHONE = Person(
-    "anna", "Anna", "sensor.wifi", ["Heimnetz"], "sensor.router", ["aa:bb:cc:dd:ee:ff"]
-)
-
-
 @pytest.mark.parametrize(
-    ("value", "expected"),
+    ("wifi", "router", "network", "expected"),
     [
-        ("Heimnetz", True),
-        ("Café", False),
-        ("<not connected>", False),
-        ("unavailable", None),
-        ("unknown", None),
+        ("Heimnetz", OURS.upper(), KNOWN, ROUTER),
+        ("Heimnetz", "unavailable", KNOWN, NAME),
+        ("Heimnetz", OTHERS, KNOWN, NAME),  # a new router of ours, or a hotspot
+        ("Heimnetz", FOREIGN, KNOWN, OTHER),  # was seen far away before
+        ("Gastnetz", OURS, KNOWN, ROUTER),
+        ("Café", OTHERS, KNOWN, OTHER),
+        ("Café", "unavailable", Network(), None),  # nothing learned yet
+        ("<not connected>", "<not connected>", KNOWN, NONE),
+        ("unavailable", OURS, KNOWN, ROUTER),
+        ("unavailable", OTHERS, KNOWN, OTHER),
+        ("unavailable", OTHERS, Network(names={"Heimnetz"}), None),
+        ("unavailable", "02:00:00:00:00:00", KNOWN, None),
+        ("unavailable", "unavailable", KNOWN, None),
     ],
 )
-def test_wifi_name(value, expected):
-    assert read_wifi(PHONE, state(value)) is expected
+def test_network(wifi, router, network, expected):
+    assert read_network(state(wifi), state(router), network)[0] == expected
 
 
-def test_wifi_without_a_name_in_the_settings_is_unknown():
-    person = Person("a", "A", "sensor.wifi")
-    assert read_wifi(person, state("Heimnetz")) is None
-    assert read_wifi(person, state("<not connected>")) is False
-
-
-@pytest.mark.parametrize(
-    ("names", "wifi", "router", "expected"),
-    [
-        (["Heimnetz"], "Heimnetz", "aa:bb:cc:dd:ee:ff", (True, True)),
-        (["Heimnetz"], "Heimnetz", "11:22:33:44:55:66", (True, False)),
-        (["Heimnetz"], "Heimnetz", "unavailable", (True, None)),
-        (["Heimnetz"], "Gastnetz", "aa:bb:cc:dd:ee:ff", (True, True)),
-        ([], "Heimnetz", "aa:bb:cc:dd:ee:ff", (True, True)),
-        ([], "Hotel", "11:22:33:44:55:66", (False, False)),
-        ([], "Hotel", "unavailable", (None, None)),
-        ([], "<not connected>", "<not connected>", (False, None)),
-        (["Heimnetz"], "unavailable", "unavailable", (None, None)),
-    ],
-)
-def test_name_and_router_together(names, wifi, router, expected):
-    person = Person("a", "A", "sensor.wifi", names, "sensor.router", ["aa:bb:cc:dd:ee:ff"])
-    states = {"sensor.wifi": state(wifi), "sensor.router": state(router)}
-    signals = read_person(person, states.get, HOME)
-    assert (signals.wifi, signals.router) == expected
-
-
-def test_tracker_of_the_router_works_as_wifi():
-    person = Person("a", "A", "device_tracker.handy")
-    assert read_wifi(person, state("home")) is True
-    assert read_wifi(person, state("not_home")) is False
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("AA:BB:CC:DD:EE:FF", True),
-        ("11:22:33:44:55:66", False),
-        ("02:00:00:00:00:00", None),
-        ("<not connected>", None),
-        ("unavailable", None),
-    ],
-)
-def test_router(value, expected):
-    assert read_router(PHONE, state(value)) is expected
+def test_network_without_any_sensor():
+    assert read_network(None, None, KNOWN) == (None, "", "")
 
 
 def test_distance_needs_a_unit():
-    assert read_distance(state("22.5", unit_of_measurement="km"), HOME) == 22500
-    assert read_distance(state("350", unit_of_measurement="m"), HOME) == 350
-    assert read_distance(state("22.5"), HOME) is None
-    assert read_distance(state("unavailable", unit_of_measurement="km"), HOME) is None
-    assert read_distance(state("weit", unit_of_measurement="km"), HOME) is None
+    def distance(value: str, **attributes):
+        return read_position(state(value, **attributes), HOME).distance_m
+
+    assert distance("22.5", unit_of_measurement="km") == 22500
+    assert distance("350", unit_of_measurement="m") == 350
+    assert distance("22.5") is None
+    assert distance("unavailable", unit_of_measurement="km") is None
+    assert distance("weit", unit_of_measurement="km") is None
 
 
-def test_distance_from_coordinates_respects_the_accuracy():
-    near = state("home", latitude=52.01, longitude=9.0)
-    assert read_distance(near, HOME) == pytest.approx(1112, abs=2)
-    rough = state("home", latitude=52.01, longitude=9.0, gps_accuracy=2000)
-    assert read_distance(rough, HOME) == 0
+def test_position_from_coordinates():
+    read = read_position(state("home", latitude=52.01, longitude=9.0, gps_accuracy=20), HOME)
+    assert read.distance_m == pytest.approx(1112, abs=2)
+    assert (read.accuracy_m, read.exact, read.has_position) == (20, True, True)
+    # Some trackers only know "home".
+    assert read_position(state("home"), HOME).distance_m == 0
+    assert read_position(state("not_home"), HOME).distance_m is None
+
+
+def test_car_from_the_bluetooth_list_of_the_phone():
+    config = Configuration.from_dict(
+        {"cars": [{"name": "Rotes Auto", "bluetooth": ["Rot 12"]}, {"name": "Neues Auto"}]}
+    )
+    phone = Phone(bluetooth="sensor.bt", android_auto="binary_sensor.aa")
+
+    def car(*connected: str, auto: str = "off") -> str | None:
+        states = {
+            "sensor.bt": state("1", connected_paired_devices=list(connected)),
+            "binary_sensor.aa": state(auto),
+        }
+        return read_car(phone, config.cars, states.get)
+
+    assert car("AA:BB:CC:DD:EE:FF (Uhr)", "AA:BB:CC:DD:EE:00 (ROT 1234)") == "Rotes Auto"
+    assert car("AA:BB:CC:DD:EE:FF (Uhr)") == ""
+    assert car(auto="on") == "Android Auto"
+    assert read_car(phone, config.cars, {}.get) is None
+
+    # Two cars of one brand: the longer name fits better, the same name leaves it open.
+    config = Configuration.from_dict(
+        {
+            "cars": [
+                {"name": "Rot", "bluetooth": ["Wagen"]},
+                {"name": "Blau", "bluetooth": ["Wagen 2"]},
+            ]
+        }
+    )
+    assert car("AA:BB:CC:DD:EE:00 (Wagen 1)") == "Rot"
+    assert car("AA:BB:CC:DD:EE:00 (Wagen 2)") == "Blau"
+    config.cars[1].bluetooth = ["Wagen"]
+    assert car("AA:BB:CC:DD:EE:00 (Wagen 2)") == SOME_CAR
+
+
+def test_the_second_phone_only_counts_when_the_first_says_nothing():
+    person = Person("anna", "Anna")
+    sources = Sources(phones=[Phone(wifi="sensor.neu"), Phone(wifi="sensor.alt")])
+    states = {"sensor.neu": state("<not connected>"), "sensor.alt": state("Heimnetz")}
+
+    def network() -> str | None:
+        return read_person(person, sources, NOTHING, states.get, HOME, KNOWN, 0).network
+
+    assert network() == NONE  # the old phone lies at home
+    states["sensor.neu"] = state("unavailable")
+    assert network() == NAME
+
+
+def test_phone_without_the_app():
+    person = Person(
+        "gast", "Gast", network_signs=[Sign("binary_sensor.ping")],
+        here_signs=[Sign("sensor.tuer", "contains", "gast")],
+    )
+    sources = Sources(trackers=["device_tracker.gast"])
+
+    moment = SimpleNamespace(timestamp=lambda: 1000.0)
+
+    def read(tracker: str, ping: str, door: str = "", now: float = 1010):
+        states = {
+            "device_tracker.gast": state(tracker),
+            "binary_sensor.ping": state(ping),
+            "sensor.tuer": SimpleNamespace(state=door, attributes={}, last_changed=moment),
+        }
+        return read_person(person, sources, NOTHING, states.get, HOME, KNOWN, now)
+
+    assert read("home", "off").lan is True
+    assert read("not_home", "on").lan is True
+    assert read("not_home", "off").lan is False
+    assert read("unavailable", "unavailable").lan is None
+    seen = "12:03 | GAST an der Tür"
+    assert read("home", "on", seen).here == "sensor.tuer"
+    # The text stays until somebody else comes. It does not say that the guest is still here.
+    assert read("home", "on", seen, now=1000 + HERE_SECONDS).here == ""
+    person.here_signs = [Sign("binary_sensor.ping", "on")]
+    assert read("home", "on", now=9999).here == "binary_sensor.ping"
+
+
+def test_robots_make_motion_useless():
+    config = Configuration.from_dict(
+        {"house": {"motion": ["binary_sensor.flur"], "robots": ["vacuum.unten"]}}
+    )
+    moment = SimpleNamespace(timestamp=lambda: 1000.0)
+
+    def inside(robot: str, now: float) -> bool | None:
+        states = {
+            "binary_sensor.flur": state("on"),
+            "vacuum.unten": SimpleNamespace(state=robot, attributes={}, last_changed=moment),
+        }
+        return build_signals(config, {}, states.get, HOME, KNOWN, now).inside["binary_sensor.flur"]
+
+    assert inside("cleaning", 5000) is None
+    assert inside("docked", 1000 + ROBOT_REST_SECONDS - 1) is None
+    assert inside("docked", 1000 + ROBOT_REST_SECONDS) is True
 
 
 def test_signs():
@@ -123,6 +190,8 @@ def test_signs():
                       state("armed_away")) is True
     assert check_sign(Sign("person.anna", "off"), state("not_home")) is True
     assert check_sign(Sign("switch.x"), None) is None
+    assert check_sign(Sign("sensor.x", "contains", "Anna"), state("anna an der Tür")) is True
+    assert check_sign(Sign("sensor.x", "contains", ""), state("anna")) is False
 
 
 def test_one_true_sign_is_enough():
@@ -136,15 +205,17 @@ def test_one_true_sign_is_enough():
 def test_build_signals():
     config = Configuration.from_dict(
         {
-            "persons": [
+            "persons": [{"id": "anna", "name": "Anna"}],
+            "guests": [{"id": "gast", "name": "Gast"}],
+            "cars": [
                 {
-                    "id": "anna",
-                    "name": "Anna",
-                    "wifi_entity": "sensor.wifi",
-                    "wifi_names": ["Heimnetz"],
-                    "location_entity": "sensor.weit",
+                    "id": "rot", "driving": [{"entity_id": "sensor.zuendung", "test": "above"}],
+                    "location_entity": "device_tracker.auto",
                 }
             ],
+            "house": {
+                "doors": ["binary_sensor.tuer", "cover.tor"], "cameras": ["binary_sensor.kamera"]
+            },
             "children": [{"id": "kim", "name": "Kim", "signs": [{"entity_id": "switch.kim"}]}],
             "night": {
                 "bed_sensors": ["binary_sensor.bett"],
@@ -161,22 +232,31 @@ def test_build_signals():
             },
         }
     )
+    config.cars[0].driving[0].value = "1"
+    states = {
+        "sensor.wifi": state("Heimnetz"),
+        "device_tracker.anna": state("home", latitude=52.0, longitude=9.0, gps_accuracy=5),
+        "sensor.zuendung": state("4"),
+        "device_tracker.auto": state("not_home", latitude=52.1, longitude=9.0),
+        "binary_sensor.tuer": SimpleNamespace(state="on", attributes={}, name="Haustür"),
+        "cover.tor": state("closed"),
+        "binary_sensor.kamera": state("off"),
+        "switch.kim": state("on"),
+        "binary_sensor.bett": state("on"),
+        "sensor.lader": state("wireless"),
+        "media_player.tv": state("standby"),
+    }
+    phone = Phone(wifi="sensor.wifi", location="device_tracker.anna")
     signals = build_signals(
-        config,
-        reader(
-            {
-                "sensor.wifi": state("Heimnetz"),
-                "sensor.weit": state("0", unit_of_measurement="km"),
-                "switch.kim": state("on"),
-                "binary_sensor.bett": state("on"),
-                "sensor.lader": state("wireless"),
-                "media_player.tv": state("standby"),
-            }
-        ),
-        HOME,
+        config, {"anna": Sources(phones=[phone])}, reader(states), HOME, KNOWN, 0
     )
     anna = signals.persons["anna"]
-    assert (anna.wifi, anna.router, anna.distance_m) == (True, None, 0)
+    assert (anna.network, anna.lan, anna.distance_m, anna.wifi_name) == (NAME, None, 0, "Heimnetz")
+    assert signals.persons["gast"].network is None
+    assert signals.doors == {"binary_sensor.tuer": True, "cover.tor": False}
+    assert signals.cameras == {"binary_sensor.kamera": False}
+    assert signals.names["binary_sensor.tuer"] == "Haustür"
+    assert (signals.cars, signals.cars_far) == ({"rot": True}, {"rot": True})
     assert signals.children == {"kim": True}
     assert signals.bed == {"binary_sensor.bett": True}
     assert signals.quiet == {"binary_sensor.flur": None}

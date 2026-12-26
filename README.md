@@ -2,7 +2,7 @@
 
 Lokale Home-Assistant-Integration, die an **einer einzigen Stelle** entscheidet, wer zu Hause ist und in welchem Zustand das Haus ist: **Zu Hause, Abwesend, Nacht oder Urlaub**. Mit eigener deutscher Seite in der Seitenleiste.
 
-> **Version 0.1 liest nur mit.** IQHome zeigt und notiert, was es tun würde, und schaltet nichts. So lässt es sich einige Wochen neben den vorhandenen Automatisierungen beobachten.
+> **Version 0.2 liest nur mit.** IQHome zeigt und notiert, was es tun würde, und schaltet nichts. So lässt es sich eine Weile neben den vorhandenen Automatisierungen beobachten und mit ihnen vergleichen.
 
 IQHome gehört zu [IQLight](https://github.com/marcohildebrandtmail-hub/IQLight) (Licht) und [IQAlarm](https://github.com/marcohildebrandtmail-hub/IQAlarm) (Alarm). Beide sind auf der Startseite zu sehen, bleiben aber eigene Integrationen mit eigenen Updates. IQHome läuft auch ohne sie.
 
@@ -11,37 +11,57 @@ IQHome gehört zu [IQLight](https://github.com/marcohildebrandtmail-hub/IQLight)
 1. In Home Assistant **Einstellungen → Marketplace** öffnen und oben rechts **Über Link hinzufügen** wählen.
 2. `https://github.com/marcohildebrandtmail-hub/IQHome` eintragen, danach IQHome öffnen und **Installieren** wählen.
 3. Falls Home Assistant danach nicht selbst fragt: **Einstellungen → Geräte & Dienste → Integration hinzufügen → IQHome**.
-4. IQHome steht jetzt in der Seitenleiste. Dort unter **Regeln** die Personen eintragen.
+4. IQHome steht jetzt in der Seitenleiste. Dort unter **Regeln** die Personen eintragen und ihr Handy wählen.
 
 In Home Assistant vor 2026.11 geht dasselbe über HACS als benutzerdefiniertes Repository vom Typ Integration.
 
-## Wie IQHome entscheidet
+## Wie IQHome erkennt, wer da ist
 
-Ein einzelnes Zeichen reicht nie. Widersprechen sich zwei, bleibt der Zustand, wie er ist, und das Protokoll nennt den Grund.
+Ein einzelnes Zeichen reicht nie. IQHome wägt für jede Person alles ab, was es gibt: WLAN, Router, Ortung, das Bluetooth im Auto, Türen und Kameras.
+
+| Was passiert | Was IQHome daraus macht |
+|---|---|
+| Handy am eigenen Router, oder im WLAN mit eurem Namen und laut Ortung in der Nähe | im Haus |
+| WLAN weg, laut Ortung noch auf dem Grundstück | draußen am Haus, also **da** |
+| WLAN weg, ein Stück weiter, zum Beispiel beim Nachbarn | in der Nähe, zählt noch als **da** |
+| WLAN weg und das Handy ist mit dem Auto verbunden | **weg**, nach 30 Sekunden, ohne auf die Ortung zu warten |
+| Zwei Handys verlieren das WLAN im selben Moment, eines sitzt im Auto | beide **weg** |
+| Länger als 2 Minuten über 500 m entfernt | **weg** |
+| WLAN mit eurem Namen, aber laut Ortung weit entfernt | ein Hotspot, zählt nicht |
+| Wieder in der Nähe | gleich da. **Da** erst mit WLAN, Tür, Kamera oder wenn die Person bleibt |
+
+Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür und dagegen sprechen. Stimmt es nicht, genügt ein Knopf. Er gilt, bis die Zeichen etwas Neues sagen.
+
+- **Handy mit der Home-Assistant-App:** Du wählst nur das Handy, IQHome sucht sich die Sensoren selbst. Fehlt ein nützlicher, sagt die Startseite, welchen du in der App einschalten kannst.
+- **Handy ohne App:** IQHome erkennt es an seiner Adresse (MAC) im WLAN, zum Beispiel über die Integration FRITZ!Box Tools. Sie bleibt gleich, auch wenn die IP wechselt.
+- **Euer WLAN:** Name und Router lernt IQHome von selbst, wenn ein Handy eine Stunde am Haus verbunden ist. Ein Router, der weit weg auftaucht, ist ein Hotspot und zählt nie.
+- **Bewegung im leeren Haus:** Sind alle weg und drinnen bewegt sich trotzdem jemand, gilt das Haus erst nach 30 Minuten Ruhe als leer. Solange ein Saugroboter fährt, zählt Bewegung nicht.
+- **Neustart:** Nicht erreichbare Sensoren bedeuten nie „weg“, „ruhig“ oder „aufgestanden“. IQHome merkt sich den letzten Stand.
+
+## Besuch
+
+- **Bekannter Besuch** wird unter **Regeln** mit Namen eingetragen und wie eine Person erkannt, mit oder ohne App.
+- **Besuch von Hand** ist der Schalter auf der Startseite. Er endet von selbst am nächsten Morgen um 10 Uhr oder an dem Tag, den du einträgst. Sind alle weg und niemand kommt ins Haus, endet er schon nach 15 Minuten.
+
+## Zustände des Hauses
 
 | Zustand | Beginnt, wenn | Endet, wenn |
 |---|---|---|
-| Person ist da | Handy im Heim-WLAN **und** laut Ortung in der Nähe, oder der eigene Router ist erkannt | die Person als weg gilt |
-| Person ist weg | Handy 2 Minuten nicht im Heim-WLAN **und** über 500 m entfernt | die Person wieder da ist |
 | Abwesend | alle Personen weg sind und kein Besuch da ist | der Erste wieder da ist |
 | Nacht | ab 21 Uhr zuletzt Bewegung am Bett war und danach 9 Minuten Ruhe im übrigen Haus, oder Knopf „Gute Nacht“ | ab 5 Uhr jemand aufsteht, oder Knopf „Aufgestanden“ |
 | Urlaub | um 22 Uhr alle über 70 km weg sind, oder eingetragen | der Erste wieder da ist, oder am Rückkehrtag |
 
-Alle Zeiten und Entfernungen sind einstellbar.
-
-- **Hotspot mit gleichem Namen:** Trägst du die Kennung eures Routers ein (Sensor „WLAN-BSSID“ der Home-Assistant-App), zählt ein fremdes WLAN mit demselben Namen nicht.
-- **Neustart:** Nicht erreichbare Sensoren bedeuten nie „weg“, „ruhig“ oder „aufgestanden“. IQHome merkt sich den letzten Stand.
-- **Falscher Stand:** IQHome prüft jede Minute neu. Ein verpasster Moment korrigiert sich von selbst.
-- **Nachts kurz aufstehen:** Vor 5 Uhr zählt das nur als kurzer Gang.
-- **Noch jemand im Haus:** Bewegung allein bedeutet nie „jemand da“, denn auch Saugroboter lösen Melder aus.
+Vor 5 Uhr zählt Aufstehen nur als kurzer Gang. Alle Zeiten und Entfernungen sind einstellbar.
 
 ## Die Seite
 
 - **Start:** Zustand des Hauses mit Begründung, Personen, Besuch, Urlaub, IQLight und IQAlarm.
 - **Geräte:** Gruppen mit einer Einstellung für Verlassen, Nacht und Urlaub, dazu, wann sie wieder angehen. Neue Geräte stehen unter „Noch nicht eingeteilt“ und werden nie angefasst, bis du sie einteilst.
-- **Regeln:** Personen, Zeiten, Melder, Kinder, Besuch, Fenster. Hier lassen sich die Einstellungen auch sichern und einlesen.
-- **Vergleich:** wie oft IQHome und die bisherige Automatik derselben Meinung sind, und jeder Unterschied über 5 Minuten.
-- **Protokoll:** was IQHome in den letzten 35 Tagen bemerkt hat und was es getan hätte.
+- **Regeln:** Personen, bekannter Besuch, Autos, Türen, Kameras und Melder, WLAN, Zeiten, Kinder, Fenster. Hier lassen sich die Einstellungen auch sichern und einlesen.
+- **Vergleich:** wer etwas zuerst gemerkt hat, IQHome oder die bisherige Automatik. Getrennt für das Haus, den Besuch und jede Person, auf die Sekunde genau.
+- **Protokoll:** was in den letzten 35 Tagen war, nach Themen gefiltert: Haus, Personen, Besuch, Nacht und Kinder, Urlaub, Türen und Alarm, Geräte. Bei jedem Wechsel steht, was IQHome getan hätte und was eure Automatisierungen wirklich geschaltet haben.
+
+Eine Datei mit `"partial": true` ergänzt beim Einlesen nur, was in ihr steht, und lässt den Rest, wie er ist.
 
 ## Entitäten und Aktionen
 
@@ -50,13 +70,13 @@ Alle Zeiten und Entfernungen sind einstellbar.
 | `sensor.iqhome_haus` | `zu_hause`, `abwesend`, `nacht`, `urlaub`, mit Begründung im Attribut `grund` |
 | `binary_sensor.iqhome_<name>_da` | je Person |
 | `binary_sensor.iqhome_<name>_schlaft` | je Kind |
-| `binary_sensor.iqhome_besuch` | Besuch |
+| `binary_sensor.iqhome_besuch` | Besuch, mit Begründung |
 
-Aktionen: `iqhome.good_night`, `iqhome.good_morning`, `iqhome.set_guest`, `iqhome.set_vacation`. Sie ändern nur, was IQHome denkt.
+Aktionen: `iqhome.good_night`, `iqhome.good_morning`, `iqhome.set_guest`, `iqhome.set_vacation`. `set_guest` nimmt auf Wunsch einen Tag, bis zu dem der Besuch bleibt. Alle ändern nur, was IQHome denkt.
 
 ## Datenschutz
 
-Alles bleibt in Home Assistant. IQHome fragt keinen Dienst im Internet ab. Namen, WLAN und Geräte stehen nur in den eigenen Einstellungen, nie im Code. Die gesicherten Einstellungen enthalten den Namen des WLANs, also nicht öffentlich teilen.
+Alles bleibt in Home Assistant. IQHome fragt keinen Dienst im Internet ab. Namen, WLAN und Geräte stehen nur in den eigenen Einstellungen, nie im Code. Die gesicherten Einstellungen enthalten Namen, WLAN und Adressen von Handys, also nicht öffentlich teilen.
 
 ## Entwicklung
 

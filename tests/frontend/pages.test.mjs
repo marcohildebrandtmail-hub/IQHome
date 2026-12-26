@@ -2,31 +2,44 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { groupMeta } from "../../custom_components/iqhome/frontend/iqhome-devices.js";
-import { FILTERS, differenceHtml, entriesHtml, kindsOf, renderCompare } from "../../custom_components/iqhome/frontend/iqhome-history.js";
-import { companionHtml, needsWifi, renderStart, stepsHtml } from "../../custom_components/iqhome/frontend/iqhome-start.js";
+import { TOPICS, entriesHtml, recordHtml, renderCompare, scoreText, verdictOf } from "../../custom_components/iqhome/frontend/iqhome-history.js";
+import { companionHtml, guestText, realHtml, renderStart, stepsHtml, withoutSigns } from "../../custom_components/iqhome/frontend/iqhome-start.js";
+
+import { renderRules } from "../../custom_components/iqhome/frontend/iqhome-rules.js";
+import { newCar, newPerson } from "../../custom_components/iqhome/frontend/iqhome-utils.js";
 
 const FOLDER = new URL("../../custom_components/iqhome/", import.meta.url);
 const NOW = new Date(2026, 0, 10, 20, 0);
 const ts = NOW.getTime() / 1000;
 const name = (id) => ({ "light.a": "Decke <1>" })[id] || id;
 
+const anna = {
+  id: "anna", name: "Anna", state: "da", place: "im_haus", since: ts, why: "im WLAN", odd: "", fixed: false,
+  evidence: [{ kind: "wifi", text: "euer Router", good: true }], phones: [{ name: "Annas Handy", missing: [] }], trackers: 0,
+};
+const gast = { ...anna, id: "gast", name: "Gast", state: "weg", place: "unterwegs", why: "nicht mehr im WLAN", phones: [], trackers: 1 };
+
 function state(extra = {}) {
   return {
-    version: "0.1.0", ready: true, revision: 0, old_state: "zu_hause",
+    version: "0.2.0", ready: true, revision: 0, old_states: { house: "zu_hause" },
     house: { state: "zu_hause", since: ts, why: "", walk_since: null },
-    persons: [{ id: "anna", name: "Anna", state: "da", since: ts, why: "im WLAN", conflict: false }],
+    persons: [anna], guests: [gast],
     children: [], companions: [], last_change: null,
-    guest: { on: false, manual: false, signal: false, since: null },
+    guest: { on: false, manual: false, signal: false, since: null, why: "", until: null },
     vacation: { planned: false, until: "" },
-    comparison: { since: ts, seconds: 7200, same_percent: 99.5, differences: [] },
+    comparison: { since: ts, topics: [{ key: "house", same_percent: 99.5 }], records: [] },
+    found: { phones: [{ id: "p1", name: "Annas Handy" }], network: [], bluetooth: [], wifi_names: ["Heim"], routers: 1 },
     config: {
-      persons: [{ name: "Anna", wifi_entity: "sensor.w", wifi_names: ["Heim"], router_ids: [] }],
-      rules: { vacation_time: "22:00", vacation_km: 70 }, compare: { away: [{ entity_id: "a.b" }] },
+      persons: [{ ...newPerson(), id: "anna", name: "Anna", phones: ["p1"] }], guests: [], cars: [], children: [],
+      house: { wifi_names: [], router_ids: [], doors: [], cameras: [], motion: [], robots: [] },
+      guest_signs: [], openings: [], groups: [],
+      night: { bed_sensors: [], quiet_sensors: [], wake_sensors: [], charging: [], awake: [] },
+      rules: { vacation_time: "22:00", vacation_km: 70 }, compare: { away: [{ entity_id: "a.b" }], night: [], vacation: [], guest: [] },
     },
     ...extra,
   };
 }
-const panel = (extra) => ({ _state: state(extra), _hass: { states: {} } });
+const panel = (extra) => ({ _state: state(extra), _hass: { states: {} }, _open: new Set(), _queries: {} });
 
 test("one version everywhere", () => {
   const { version } = JSON.parse(readFileSync(new URL("manifest.json", FOLDER)));
@@ -50,8 +63,8 @@ test("start says that nothing is switched and offers the fitting button", () => 
   const day = renderStart(panel());
   assert.match(day, /Liest nur mit, schaltet nichts/);
   assert.match(day, /data-button="good_night"/);
-  assert.doesNotMatch(day, /Erste Schritte|wifi-alert/);
-  const night = renderStart(panel({ house: { state: "nacht", since: ts, why: "Knopf", walk_since: ts }, old_state: "zu_hause" }));
+  assert.doesNotMatch(day, /Erste Schritte|class="notice/);
+  const night = renderStart(panel({ house: { state: "nacht", since: ts, why: "Knopf", walk_since: ts }, old_states: { house: "zu_hause" } }));
   assert.match(night, /data-button="good_morning"/);
   assert.match(night, /Kurzer Gang in der Nacht seit 20:00 Uhr/);
   assert.match(night, /Bisherige Automatik: Zu Hause, also anders/);
@@ -60,18 +73,42 @@ test("start says that nothing is switched and offers the fitting button", () => 
 });
 
 test("start leads through the first steps", () => {
-  const empty = state();
-  empty.config.persons = [];
-  assert.match(renderStart({ _state: empty, _hass: {} }), /Erste Schritte/);
-  const open = state();
-  open.config.persons[0].wifi_names = [];
-  assert.match(renderStart({ _state: open, _hass: {} }), /Es fehlt noch der Name eures WLANs/);
-  assert.equal(needsWifi({ wifi_entity: "device_tracker.a", wifi_names: [], router_ids: [] }), false);
-  assert.equal(needsWifi({ wifi_entity: "sensor.a", wifi_names: [], router_ids: ["aa"] }), false);
+  const empty = panel();
+  empty._state.config.persons = [];
+  assert.match(renderStart(empty), /Erste Schritte/);
+  const blind = panel({ persons: [{ ...anna, phones: [] }] });
+  assert.match(renderStart(blind), /Anna: Es ist noch kein Handy gewählt/);
+  assert.equal(withoutSigns({ phones: [], trackers: 1 }, newPerson()), false);
+  const off = panel({ persons: [{ ...anna, phones: [{ name: "Annas Handy", missing: ["WLAN-BSSID"] }] }] });
+  assert.match(renderStart(off), /in der App noch aus[\s\S]*Annas Handy<\/strong> \(Anna\): WLAN-BSSID/);
+  const learning = panel({ found: { ...state().found, wifi_names: [], routers: 0 } });
+  assert.match(renderStart(learning), /lernt noch euer WLAN/);
+});
+
+test("a person shows the place and, when opened, every sign", () => {
+  const garden = panel({ persons: [{ ...anna, place: "am_haus", why: "ohne WLAN, aber nur 40 m vom Haus" }] });
+  assert.match(renderStart(garden), /ohne WLAN, aber nur 40 m[\s\S]*badge good">draußen am Haus/);
+  assert.doesNotMatch(renderStart(garden), /euer Router|Stimmt nicht/);
+  garden._open.add("who-anna");
+  assert.match(renderStart(garden), /sign-chip good[\s\S]*euer Router[\s\S]*data-correct="anna" data-on="false"[\s\S]*Stimmt nicht, Anna ist weg/);
+});
+
+test("guests: only the switch reacts, and it asks when everybody is away", () => {
+  const day = renderStart(panel());
+  assert.match(day, /<button class="switch" role="switch" aria-checked="false"[^>]*data-guest="on"/);
+  assert.match(day, /Bekannt, aber nicht da: Gast/);
+  const away = panel({ house: { state: "abwesend", since: ts, why: "" } });
+  assert.match(renderStart(away), /data-guest="ask"/);
+  away._askGuest = true;
+  assert.match(renderStart(away), /Ihr seid gerade alle weg[\s\S]*Ja, Besuch kommt/);
+  const on = state({ guest: { on: true, manual: true, since: ts, why: "von Hand eingeschaltet (Anna)", until: ts + 50400 } });
+  assert.match(guestText(on), /von Hand eingeschaltet \(Anna\), seit /);
+  assert.match(renderStart({ ...panel(), _state: on }), /Endet von selbst: [^<]*10:00 Uhr/);
+  assert.match(guestText(state({ guest: { on: false, manual: true } })), /Zählt erst, wenn jemand ins Haus kommt/);
 });
 
 test("names are escaped", () => {
-  const html = renderStart(panel({ persons: [{ id: "x", name: "<b>", state: "weg", since: ts, why: "<i>", conflict: true }] }));
+  const html = renderStart(panel({ persons: [{ ...anna, name: "<b>", why: "<i>", odd: "<i>" }], guests: [{ ...gast, name: "<b>" }] }));
   assert.doesNotMatch(html, /<b>|<i>/);
   assert.match(stepsHtml({ steps: [{ group: "Licht", text: "Aus", entities: ["light.a"], missing: ["light.b"] }] }, name), /Decke &lt;1&gt;[\s\S]*nicht erreichbar: light\.b/);
   assert.equal(stepsHtml({}, name), "");
@@ -90,23 +127,69 @@ test("a group tells in one line what happens", () => {
   assert.equal(groupMeta({ entities: [], actions: { ...actions, nacht: "keep" } }), "noch keine Geräte · Haus verlassen: Aus · Nacht: Nicht ändern · Urlaub: Aus");
 });
 
-test("comparison shows a number only when there is one", () => {
-  assert.match(renderCompare(panel()), /99,5 %/);
-  assert.match(renderCompare(panel({ comparison: { since: ts, seconds: 60, same_percent: null, differences: [] } })), /Noch keine Zahl/);
-  const nothing = state();
-  nothing.config.compare.away = [];
-  assert.match(renderCompare({ _state: nothing }), /Noch nichts zu vergleichen/);
-  assert.match(differenceHtml({ start: ts - 1200, end: ts, old: "zu_hause", new: "abwesend", why: "" }), /20 Min\.[\s\S]*Zu Hause[\s\S]*Abwesend/);
-  assert.match(differenceHtml({ start: ts - 600, end: null, old: "nacht", new: "zu_hause" }, ts), /läuft noch, 10 Min\./);
+const RECORD = { id: 7, key: "house", to: "abwesend", other: "zu_hause", start: ts, iq: ts, old: ts + 745, end: ts + 745, why: "Anna ist weg", devices: [] };
+
+test("comparison tells who noticed first", () => {
+  assert.deepEqual(verdictOf(RECORD), { kind: "faster", text: "IQHome 12 Min. früher" });
+  assert.deepEqual(verdictOf({ ...RECORD, old: ts - 40 }), { kind: "slower", text: "IQHome 40 Sek. später" });
+  assert.equal(verdictOf({ ...RECORD, old: ts + 5 }).kind, "same");
+  assert.equal(verdictOf({ ...RECORD, iq: null, end: ts + 12600 }).text, "Nur die bisherige Automatik, 3 Std. 30 Min. lang");
+  assert.equal(verdictOf({ ...RECORD, old: null, end: null }).text, "Nur IQHome, läuft noch");
+  assert.equal(scoreText([RECORD, RECORD, { ...RECORD, iq: null }]), "2 gemeinsame Wechsel, IQHome 2-mal früher. 1-mal waren sich beide nicht einig");
+  assert.equal(scoreText([RECORD]), "1 gemeinsamer Wechsel, IQHome 1-mal früher");
 });
 
-test("the journal has days, reasons and filters for every kind", () => {
+test("comparison has a tile for every topic and filters by it", () => {
+  const comparison = {
+    since: ts, topics: [{ key: "house", same_percent: 99.5 }, { key: "person:anna", same_percent: null }],
+    records: [RECORD, { ...RECORD, id: 8, key: "person:anna", to: "weg" }],
+  };
+  const view = panel({ comparison });
+  assert.match(renderCompare(view), /99,5 %[\s\S]*noch offen[\s\S]*Haus: Abwesend[\s\S]*Anna: weg/);
+  view._topic = "person:anna";
+  assert.doesNotMatch(renderCompare(view), /Haus: Abwesend/);
+  assert.match(renderCompare(panel({ comparison: { since: null, topics: [], records: [] } })), /Noch nichts zu vergleichen/);
+});
+
+const DEVICES = [{ group: "Licht", group_id: "l", action: "off", back: false, items: [
+  { id: "light.a", ts: ts + 60, by: "Alles aus" }, { id: "light.b", ts: null, by: "" },
+] }];
+
+test("what really happened is part of a change", () => {
+  assert.match(realHtml(DEVICES, name), /Licht:<\/strong>\s*1 von 2 um 20:01 Uhr[\s\S]*durch Alles aus[\s\S]*nicht geschaltet: light\.b/);
+  assert.equal(realHtml([], name), "");
+  const record = { ...RECORD, devices: DEVICES };
+  assert.doesNotMatch(recordHtml(record, state(), name), /nicht geschaltet/);
+  assert.match(recordHtml(record, state(), name, true), /nicht geschaltet/);
+});
+
+test("the journal has days, reasons, trails and a filter for every topic", () => {
   const entries = [
-    { id: 2, ts, kind: "house", text: "Haus: Nacht", why: "Knopf", steps: [{ group: "Licht", text: "Ausschalten", entities: ["light.a"], missing: [] }] },
+    { id: 4, ts, kind: "house", text: "Haus: Nacht", why: "Knopf", real: DEVICES, steps: [{ group: "Licht", text: "Ausschalten", entities: ["light.a"], missing: [] }] },
+    { id: 3, ts, kind: "person", text: "Anna ist weg", why: "", trail: [{ ts, text: "Anna: WLAN weg" }] },
+    { id: 2, ts, kind: "real", text: "Licht aus (1)", why: "Alles aus", groups: [{ group: "Licht", on: [], off: ["light.a"], words: ["an", "aus"] }] },
     { id: 1, ts: ts - 86400, kind: "check", text: "Kontrolle", steps: [{ group: "Licht", text: "Noch an", entities: ["light.a"], missing: [] }] },
   ];
-  assert.match(entriesHtml(entries, name, NOW), /Heute[\s\S]*Das hätte IQHome getan:[\s\S]*Gestern[\s\S]*Noch offen:/);
-  const journal = readFileSync(new URL("journal.py", FOLDER), "utf8").match(/KINDS = \(([\s\S]*?)\)/)[1];
-  const kinds = [...journal.matchAll(/"(\w+)"/g)].map((hit) => hit[1]).sort();
-  assert.deepEqual(Object.keys(FILTERS).flatMap(kindsOf).sort(), kinds);
+  const html = entriesHtml(entries, name, NOW);
+  assert.match(html, /Heute[\s\S]*Das hätte IQHome getan:[\s\S]*Das ist wirklich passiert:[\s\S]*Anna: WLAN weg[\s\S]*Geschaltet durch Alles aus[\s\S]*Licht aus: Decke &lt;1&gt;[\s\S]*Gestern[\s\S]*Noch offen:/);
+  const journal = readFileSync(new URL("journal.py", FOLDER), "utf8").match(/TOPICS = \{([\s\S]*?)\n\}/)[1];
+  const topics = [...journal.matchAll(/^ {4}"(\w+)":/gm)].map((hit) => hit[1]).sort();
+  assert.deepEqual(Object.keys(TOPICS).sort(), topics);
+});
+
+test("every box of the rules can be drawn", () => {
+  const view = panel();
+  view._draft = structuredClone(view._state.config);
+  view._draft.guests = [{ ...newPerson(), id: "gast", name: "Gast", macs: ["aa:bb:cc:00:11:22"] }];
+  view._draft.cars = [{ ...newCar(), id: "rot", name: "Rotes Auto", drivers: ["anna"] }];
+  view._draft.children = [{ id: "kim", name: "Kim", signs: [{ entity_id: "switch.kim", test: "contains", value: "x" }] }];
+  view._draft.rules = { ...view._draft.rules, yard_m: 100, away_distance_m: 500, guest_ends: "10:00" };
+  for (const key of ["persons", "guests", "cars", "house", "wifi", "distance", "night", "children", "guest", "vacation", "openings", "compare", "backup", "more-anna", "more-gast"]) view._open.add(key);
+  const html = renderRules(view);
+  assert.doesNotMatch(html, /undefined|NaN|\[object/);
+  assert.match(html, /Annas Handy<small>alle nützlichen Sensoren gefunden/);
+  assert.match(html, /aa:bb:cc:00:11:22, vom Router noch nicht gemeldet/);
+  assert.match(html, /data-member="cars\.0\.drivers" value="anna" checked/);
+  assert.match(html, /Gelernt: Heim, 1 Router-Kennung\./);
+  assert.match(html, /data-picker="guests\.0\.old_signs"/);
 });
