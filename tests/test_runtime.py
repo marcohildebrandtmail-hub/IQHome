@@ -7,6 +7,7 @@ import copy
 from datetime import timedelta
 
 import pytest
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_READ_ONLY, GROUP_ID_USER
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     EVENT_CALL_SERVICE,
@@ -14,7 +15,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import Context, CoreState
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -276,7 +277,7 @@ async def test_real_switching_is_written_down(clock, world, entry):
     assert (item["text"], item["why"]) == ("Fernseher aus (1)", "Abends")
 
 
-async def test_services(clock, world, entry):
+async def test_services(clock, world, entry, freezer):
     async def call(name: str, **data) -> str:
         await world.services.async_call(DOMAIN, name, data, blocking=True)
         await world.async_block_till_done()
@@ -293,10 +294,65 @@ async def test_services(clock, world, entry):
     assert await call("set_guest", present=False) == "abwesend"
     with pytest.raises(ServiceValidationError):
         await call("good_night")
-    with pytest.raises(ServiceValidationError):
-        await call("set_vacation", active=True, until="2026-01-09")
-    assert await call("set_vacation", active=True, until="2026-01-20") == "urlaub"
-    assert await call("set_vacation", active=False) == "abwesend"
+    for person in ("anna", "ben"):
+        world.states.async_set(f"sensor.{person}_weit", "180", {"unit_of_measurement": "km"})
+    freezer.move_to("2026-01-10 21:59:00+01:00")
+    await clock(2)
+    assert world.states.get("sensor.iqhome_haus").state == "urlaub"
+    assert await call("end_vacation") == "abwesend"
+    assert await call("end_vacation") == "abwesend"
+
+
+@pytest.mark.parametrize(
+    ("group", "allowed"),
+    [(GROUP_ID_ADMIN, True), (GROUP_ID_USER, True), (GROUP_ID_READ_ONLY, False)],
+)
+async def test_who_may_use_the_actions(clock, world, entry, group, allowed):
+    await world.auth.async_create_user("Anna")  # the first one owns the house
+    user = await world.auth.async_create_user("Kim", group_ids=[group])
+    for name, data in (
+        ("good_night", {}),
+        ("good_morning", {}),
+        ("set_guest", {"present": True}),
+        ("end_vacation", {}),
+    ):
+        call = world.services.async_call(
+            DOMAIN, name, data, blocking=True, context=Context(user_id=user.id)
+        )
+        if allowed:
+            await call
+        else:
+            with pytest.raises(Unauthorized):
+                await call
+    guest = entry.runtime_data.engine.memory.guest_why
+    assert guest == ("von Hand eingeschaltet (Kim)" if allowed else "")
+    with pytest.raises(UnknownUser):
+        await world.services.async_call(
+            DOMAIN, "good_night", blocking=True, context=Context(user_id="fremd")
+        )
+
+
+async def test_an_unusable_sign_stops_nothing_and_is_said_once(clock, world, entry):
+    lamp = {"entity_id": "light.lampe", "test": "above", "value": "5"}
+    signs = [{**lamp, "attribute": "brightness_pct"}, {**lamp, "attribute": "brightness_pct"}]
+    await entry.runtime_data.save_config({**SETTINGS, "guest_signs": signs})
+    world.states.async_set("light.lampe", "on", {"brightness": "voll", "friendly_name": "Lampe"})
+    await clock(5)
+    assert not [text for text in texts(entry, "system") if "nicht lesbar" in text]
+    for person in ("anna", "ben"):
+        at_home(world, person, False)
+    await clock(20)
+    assert world.states.get("sensor.iqhome_haus").state == "abwesend"
+    assert [text for text in texts(entry, "system") if "nicht lesbar" in text] == [
+        "Lampe: Zeichen nicht lesbar"
+    ]
+    world.states.async_set("light.lampe", "on", {"brightness": 200})
+    await clock(1)
+    assert world.states.get("binary_sensor.iqhome_besuch").state == "on"
+    world.states.async_set("light.lampe", "off", {"brightness": None})
+    await clock(20)
+    assert world.states.get("binary_sensor.iqhome_besuch").state == "off"
+    assert len([text for text in texts(entry, "system") if "nicht lesbar" in text]) == 1
 
 
 async def test_restart_keeps_state_settings_and_journal(clock, world, entry, hass_storage):
@@ -655,10 +711,10 @@ async def test_buttons_and_log_of_the_page(clock, world, entry, page):
     assert (anna["state"], anna["why"], anna["fixed"]) == ("weg", "von Hand gesagt", True)
     answer = await send(type="iqhome/button", button="person", person="niemand")
     assert answer["error"]["message"] == "Diese Person gibt es nicht"
-    answer = await send(type="iqhome/button", button="vacation", on=True, until="2026-01-01")
-    assert answer["error"]["message"] == "Das Rückkehrdatum muss in der Zukunft liegen"
     answer = await send(type="iqhome/button", button="vacation", on=True, until="2026-02-01")
-    assert answer["result"]["vacation"] == {"planned": True, "until": "2026-02-01"}
+    assert answer["error"]["code"] == "invalid_format"  # the page of version 0.2.2
+    answer = await send(type="iqhome/button", button="end_vacation")
+    assert answer["result"]["house"]["state"] == "zu_hause"
 
     answer = await send(type="iqhome/log", topics=["house"], limit=1)
     assert [e["text"] for e in answer["result"]["entries"]] == ["Haus: Zu Hause"]

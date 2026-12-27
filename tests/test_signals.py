@@ -21,6 +21,7 @@ from custom_components.iqhome.signals import (
     read_old_state,
     read_person,
     read_position,
+    unusable,
 )
 from custom_components.iqhome.signals import test_sign as check_sign
 
@@ -259,6 +260,39 @@ def test_signs():
     assert check_sign(Sign("switch.x"), None) is None
     assert check_sign(Sign("sensor.x", "contains", "Anna"), state("anna an der Tür")) is True
     assert check_sign(Sign("sensor.x", "contains", ""), state("anna")) is False
+
+
+@pytest.mark.parametrize("test", ["is", "is_not", "contains", "above", "below"])
+def test_a_missing_attribute_is_not_readable(test):
+    sign = Sign("light.kim", test, "5", "brightness")
+    assert check_sign(sign, state("on")) is None
+    assert check_sign(sign, state("on", brightness=None)) is None
+    # Off is a clear answer: a lamp that is off is not dimmed.
+    assert check_sign(sign, state("off")) is False
+    assert check_sign(sign, state("off", brightness=None)) is False
+
+
+@pytest.mark.parametrize("value", ["voll", "", "nan", "inf", [], {}, 10**400, None])
+def test_an_unusable_number_is_not_readable(value):
+    for test in ("above", "below"):
+        for attribute in ("brightness", "brightness_pct"):
+            sign = Sign("light.kim", test, "5", attribute)
+            assert check_sign(sign, state("on", brightness=value)) is None
+            assert unusable(sign, state("on", brightness=value))
+        assert check_sign(Sign("sensor.x", test, "5"), state("abc")) is None
+        assert check_sign(Sign("sensor.x", test, "viel"), state("7")) is None
+    assert not unusable(Sign("sensor.x", "above", "5"), state("unavailable"))
+    assert not unusable(Sign("sensor.x", "above", "5"), None)
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "1e300", "viel", ""])
+def test_a_position_that_is_no_number_is_no_position(value):
+    """„nan“ km was read as 0 km, so as being at home."""
+    assert read_position(state(value, unit_of_measurement="km"), HOME).distance_m is None
+    broken = state("not_home", latitude=value, longitude=9.0, source_type="gps")
+    assert read_position(broken, HOME).distance_m is None
+    vague = state("home", latitude=52.0, longitude=9.0, gps_accuracy="viel")
+    assert not read_position(vague, HOME).exact
 
 
 def test_one_true_sign_is_enough():

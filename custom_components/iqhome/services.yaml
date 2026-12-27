@@ -10,13 +10,4 @@ set_guest:
     until:
       selector:
         date:
-set_vacation:
-  fields:
-    active:
-      required: true
-      default: true
-      selector:
-        boolean:
-    until:
-      selector:
-        date:
+end_vacation:

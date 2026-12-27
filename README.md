@@ -52,7 +52,7 @@ Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür
 |---|---|---|
 | Abwesend | alle Personen weg sind und kein Besuch da ist | der Erste wieder da ist |
 | Nacht | ab 21 Uhr zuletzt Bewegung am Bett war und danach 9 Minuten Ruhe im übrigen Haus, oder Knopf „Gute Nacht“ | ab 5 Uhr jemand aufsteht, oder Knopf „Aufgestanden“ |
-| Urlaub | um 22 Uhr alle über 70 km weg sind, oder eingetragen | der Erste wieder da ist, oder am Rückkehrtag |
+| Urlaub | um 22 Uhr alle über 70 km weg sind, ganz von allein | der Erste wieder da ist, oder Knopf „Urlaub beenden“ |
 
 Vor 5 Uhr zählt Aufstehen nur als kurzer Gang. Alle Zeiten und Entfernungen sind einstellbar.
 
@@ -77,7 +77,7 @@ Eine Datei mit `"partial": true` ergänzt beim Einlesen nur, was in ihr steht, u
 | `binary_sensor.iqhome_<name>_schlaft` | je Kind |
 | `binary_sensor.iqhome_besuch` | Besuch, mit Begründung |
 
-Aktionen: `iqhome.good_night`, `iqhome.good_morning`, `iqhome.set_guest`, `iqhome.set_vacation`. `set_guest` nimmt auf Wunsch einen Tag, bis zu dem der Besuch bleibt. Alle ändern nur, was IQHome denkt.
+Aktionen: `iqhome.good_night`, `iqhome.good_morning`, `iqhome.set_guest`, `iqhome.end_vacation`. `set_guest` nimmt auf Wunsch einen Tag, bis zu dem der Besuch bleibt. Alle ändern nur, was IQHome denkt. Auslösen darf sie, wer `sensor.iqhome_haus` steuern darf: der ganze Haushalt, aber kein Benutzer, der nur lesen darf. Die Seite selbst ist für Administratoren.
 
 ## Datenschutz
 

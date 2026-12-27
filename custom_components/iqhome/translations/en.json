@@ -46,19 +46,9 @@
         }
       }
     },
-    "set_vacation": {
-      "name": "Urlaub setzen",
-      "description": "Trägt einen Urlaub ein. Er beginnt, sobald alle weg sind.",
-      "fields": {
-        "active": {
-          "name": "Urlaub",
-          "description": "An, um Urlaub einzutragen, aus, um ihn zu beenden."
-        },
-        "until": {
-          "name": "Rückkehr",
-          "description": "Tag der Rückkehr. Ohne Datum endet der Urlaub, wenn der Erste heimkommt."
-        }
-      }
+    "end_vacation": {
+      "name": "Urlaub beenden",
+      "description": "Beendet einen laufenden Urlaub. Er beginnt von allein und wieder frühestens in der nächsten Nacht."
     }
   }
 }

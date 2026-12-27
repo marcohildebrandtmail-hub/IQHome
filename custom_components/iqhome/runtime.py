@@ -41,11 +41,11 @@ from .const import (
     VERSION,
 )
 from .devices import Bundle, DeviceWatch
-from .models import Configuration, Person
+from .models import Configuration, Person, Sign
 from .phones import LABELS, app_phones, find_sources, network_devices, paired_devices
 from .presence import PersonSignals, evidence
 from .settings import ConflictError, check, combine
-from .signals import Network, Sources, any_sign, build_signals, read_old_state
+from .signals import Network, Sources, any_sign, build_signals, read_old_state, unusable
 from .store import IQHomeStore
 
 TICK = timedelta(seconds=20)
@@ -54,7 +54,14 @@ CHECK_AFTER_SECONDS = 120
 LOOK_FOR_PHONES_SECONDS = 300
 REGISTRY_QUIET_SECONDS = 5
 SAVE_STATE_SECONDS = 60
+# Some integrations bring their attributes a little later than the state.
+UNUSABLE_SECONDS = 600
 SOURCES_OF_CHANGES = ("automation_triggered", "script_started")
+
+
+def _why_unusable(sign: Sign) -> str:
+    what = f"Die Eigenschaft „{sign.attribute}“ fehlt oder" if sign.attribute else "Der Zustand"
+    return f"{what} passt nicht zur Bedingung. Bitte unter „Regeln“ ansehen"
 
 
 class IQHomeRuntime:
@@ -85,6 +92,8 @@ class IQHomeRuntime:
         self._looked_at = 0.0
         # Positions up to here were only restored by the start of Home Assistant.
         self._restored_until = 0.0
+        # Signs that cannot be used: since when, 0 = already written down.
+        self._unusable: dict[tuple[str, ...], float] = {}
         # What the devices should do after the last change of the house.
         self._expected: list[dict[str, Any]] = []
 
@@ -195,7 +204,23 @@ class IQHomeRuntime:
         if now - self._looked_at >= LOOK_FOR_PHONES_SECONDS and self._look_for_phones():
             self._watch()
         self._log_real_changes(now)
+        self._look_at_signs(now)
         self.evaluate()
+
+    def _look_at_signs(self, ts: float) -> None:
+        """A condition that can never be true or false would stay unnoticed. Say it once."""
+        for sign in self.config.signs():
+            state = self.hass.states.get(sign.entity_id)
+            key = (sign.entity_id, sign.attribute, sign.test, sign.value)
+            if not unusable(sign, state):
+                if self._unusable.get(key):
+                    del self._unusable[key]
+                continue
+            since = self._unusable.setdefault(key, ts)
+            if since and ts - since >= UNUSABLE_SECONDS:
+                self._unusable[key] = 0.0
+                self._log("system", f"{state.name}: Zeichen nicht lesbar", _why_unusable(sign))
+                self.publish()
 
     # ------------------------------------------------------ what really happens
     @callback
@@ -449,9 +474,9 @@ class IQHomeRuntime:
         state = PRESENT if present else GONE
         self._press(self.engine.correct(person_id, state, self.signals, dt_util.now()))
 
-    def set_vacation(self, on: bool, until: str = "") -> None:
+    def end_vacation(self) -> None:
         self._need_ready()
-        self._press(self.engine.set_vacation(on, until, dt_util.now()))
+        self._press(self.engine.end_vacation(dt_util.now()))
 
     def _need_ready(self) -> None:
         if not self.ready:
@@ -549,7 +574,6 @@ class IQHomeRuntime:
                 "why": memory.guest_why if memory.guest else "",
                 "until": memory.guest_until,
             },
-            "vacation": {"planned": memory.vacation_manual, "until": memory.vacation_until},
             "comparison": self.comparison.summary(),
             "found": self._found(),
             "companions": companion_info(self.hass),

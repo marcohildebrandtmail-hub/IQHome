@@ -133,6 +133,12 @@ def test_a_missing_rule_is_refused(base):
         ("persons.0.macs", ["12"], "Personen, Anna, Adresse im WLAN: „12“ ist keine Adresse"),
         ("persons.0.old_signs", [{}], "Personen, Anna, Vergleich, Entität: Hier fehlt die"),
         ("guest_signs", [{"entity_id": "a.b", "test": "?"}], "Zeichen für Besuch, Bedingung: „?“"),
+        ("guest_signs", [{"entity_id": "a.b", "test": "above"}], "Zeichen für Besuch, Wert: Hier"),
+        (
+            "guest_signs",
+            [{"entity_id": "a.b", "test": "below", "value": "wenig"}],
+            "Zeichen für Besuch, Wert: Hier fehlt eine Zahl",
+        ),
         ("openings", ["fenster"], "Fenster und Türen: „fenster“ ist keine Entität"),
         ("house.router_ids", ["Router"], "Zusätzliche Router-Kennungen: „Router“ ist keine"),
         ("rules.yard_m", "weit", "Zum Haus gehört alles bis: Hier fehlt eine Zahl"),
@@ -158,7 +164,7 @@ def test_what_cannot_be_used_is_named(base, path, value, message):
 
 def test_a_file_written_by_hand_may_be_short(base):
     base["persons"] = [{"id": "a", "name": "Anna", "macs": ["AA-BB-CC-DD-EE-FF"]}]
-    base["guest_signs"] = [{"entity_id": "sensor.gaeste", "test": "above", "value": 0}]
+    base["guest_signs"] = [{"entity_id": "sensor.gaeste", "test": "above", "value": "0,5"}]
     base["fremd"] = 1
     check(base)
 

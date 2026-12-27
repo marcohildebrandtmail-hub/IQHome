@@ -13,6 +13,7 @@ from .models import (
     RETURNS,
     SIGN_TESTS,
     Configuration,
+    as_number,
     is_entity,
     is_mac,
     is_time,
@@ -217,6 +218,9 @@ def _check_fields(value: Any, kind: Any, path: Path) -> None:
             _fail((*path, LABELS.get(item.name) or item.name), "Das fehlt in den Einstellungen")
         elif item.name == "entity_id":
             _fail(deeper, "Hier fehlt die Entität")
+    if value.get("test") in ("above", "below"):
+        if as_number(str(value.get("value")).replace(",", ".")) is None:
+            _fail((*path, LABELS["value"]), "Hier fehlt eine Zahl")
 
 
 def _check_actions(value: Any, path: Path) -> None:

@@ -21,12 +21,11 @@ const gast = { ...anna, id: "gast", name: "Gast", state: "weg", place: "unterweg
 
 function state(extra = {}) {
   return {
-    version: "0.2.2", ready: true, revision: 0, old_states: { house: "zu_hause" },
+    version: "0.3.0", ready: true, revision: 0, old_states: { house: "zu_hause" },
     house: { state: "zu_hause", since: ts, why: "", walk_since: null },
     persons: [anna], guests: [gast],
     children: [], companions: [], last_change: null,
     guest: { on: false, manual: false, signal: false, since: null, why: "", until: null },
-    vacation: { planned: false, until: "" },
     comparison: { since: ts, topics: [{ key: "house", same_percent: 99.5 }], records: [] },
     found: { phones: [{ id: "p1", name: "Annas Handy" }], network: [], bluetooth: [], wifi_names: ["Heim"], routers: 1 },
     config: {
@@ -70,6 +69,14 @@ test("start says that nothing is switched and offers the fitting button", () => 
   assert.match(night, /Bisherige Automatik: Zu Hause, also anders/);
   const away = renderStart(panel({ house: { state: "abwesend", since: ts, why: "", walk_since: null } }));
   assert.doesNotMatch(away, /data-button/);
+});
+
+test("vacation starts by itself and can only be ended", () => {
+  const day = renderStart(panel());
+  assert.match(day, /Beginnt von allein, wenn um 22:00 Uhr alle über 70 km weg sind/);
+  assert.doesNotMatch(day, /end-vacation|Eintragen|Rückkehr/);
+  const running = renderStart(panel({ house: { state: "urlaub", since: ts, why: "", walk_since: null } }));
+  assert.match(running, /Urlaub läuft[\s\S]*Endet, wenn der Erste heimkommt[\s\S]*id="end-vacation"/);
 });
 
 test("start leads through the first steps", () => {

@@ -1,4 +1,4 @@
-/* IQHome 0.2.2 · helpers without a page, all testable with Node */
+/* IQHome 0.3.0 · helpers without a page, all testable with Node */
 
 export const HOUSE = {
   zu_hause: { name: "Zu Hause", icon: "mdi:home-heart" },
@@ -123,12 +123,6 @@ export function durationText(seconds) {
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return minutes % 60 ? `${hours} Std. ${minutes % 60} Min.` : `${hours} Std.`;
   return `${Math.round(hours / 24)} Tage`;
-}
-
-/** "2026-01-14" → "14.01.2026" */
-export function dateText(iso) {
-  const [year, month, day] = String(iso || "").split("-");
-  return day ? `${day}.${month}.${year}` : "";
 }
 
 /* ------------------------------------------------------------ entities */

@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import asdict, dataclass, field, fields
+from math import isfinite
 from typing import Any
 
 from .const import AWAY, NIGHT, VACATION
@@ -91,14 +92,18 @@ def _texts(value: Any) -> list[str]:
     return out
 
 
-def _number(value: Any, default: float, low: float, high: float) -> float:
+def as_number(value: Any) -> float | None:
+    """None: this is no number."""
     try:
         number = float(value)
-    except (TypeError, ValueError):
-        return default
-    if number != number:  # NaN
-        return default
-    return min(high, max(low, number))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if isfinite(number) else None
+
+
+def _number(value: Any, default: float, low: float, high: float) -> float:
+    number = as_number(value)
+    return default if number is None else min(high, max(low, number))
 
 
 def _time(value: Any, default: str) -> str:
@@ -480,27 +485,27 @@ class Configuration:
     def everybody(self) -> list[Person]:
         return [*self.persons, *self.guests]
 
+    def signs(self) -> list[Sign]:
+        """All conditions, wherever they stand."""
+        lists = [
+            *(person.signs() for person in self.everybody()),
+            *(car.driving for car in self.cars),
+            *(child.signs for child in self.children),
+            self.guest_signs,
+            self.night.charging,
+            self.night.awake,
+            *(getattr(self.compare, item.name) for item in fields(Compare)),
+        ]
+        return [sign for signs in lists for sign in signs]
+
     def signal_entities(self) -> set[str]:
         """Every entity whose change can change what IQHome thinks."""
-        out: set[str] = set()
+        out = {sign.entity_id for sign in self.signs()}
         for person in self.everybody():
             out.update((person.wifi_entity, person.router_entity, person.location_entity))
-            out.update(sign.entity_id for sign in person.signs())
-        for car in self.cars:
-            out.update(sign.entity_id for sign in car.driving)
-            out.add(car.location_entity)
-        house = self.house
+        out.update(car.location_entity for car in self.cars)
+        house, night = self.house, self.night
         out.update(house.doors, house.cameras, house.motion, house.robots)
-        for child in self.children:
-            out.update(sign.entity_id for sign in child.signs)
-        night = self.night
         out.update(night.bed_sensors, night.quiet_sensors, night.wake_sensors)
-        for signs in (
-            self.guest_signs,
-            night.charging,
-            night.awake,
-            *(getattr(self.compare, item.name) for item in fields(Compare)),
-        ):
-            out.update(sign.entity_id for sign in signs)
         out.discard("")
         return out

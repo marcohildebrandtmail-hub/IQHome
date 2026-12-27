@@ -9,12 +9,20 @@ from datetime import date
 from pathlib import Path
 
 import voluptuous as vol
+from homeassistant.auth.models import User
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN, NAME, PANEL_WEBCOMPONENT, PLATFORMS, VERSION
 from .runtime import IQHomeRuntime
@@ -81,12 +89,28 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 def _register_services(hass: HomeAssistant) -> None:
     """The buttons of the start page, usable in automations and dashboards.
 
-    They only change what IQHome thinks. No device is switched.
+    They only change what IQHome thinks. No device is switched. Whoever may control the state
+    of the house may use them: the household, but nobody who only may read. Automations have
+    no user and may, too.
     """
 
+    async def caller(call: ServiceCall) -> User | None:
+        if (user_id := call.context.user_id) is None:
+            return None
+        if (user := await hass.auth.async_get_user(user_id)) is None:
+            raise UnknownUser(context=call.context)
+        house = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{DOMAIN}_house")
+        may = user.permissions
+        if not (
+            may.check_entity(house, POLICY_CONTROL)
+            if house
+            else may.access_all_entities(POLICY_CONTROL)
+        ):
+            raise Unauthorized(context=call.context, entity_id=house, permission=POLICY_CONTROL)
+        return user
+
     async def handle(call: ServiceCall) -> None:
-        user_id = call.context.user_id
-        user = await hass.auth.async_get_user(user_id) if user_id else None
+        user = await caller(call)
         until: date | None = call.data.get("until")
         day = until.isoformat() if until else ""
         try:
@@ -99,22 +123,16 @@ def _register_services(hass: HomeAssistant) -> None:
                 by = user.name if user and user.name else "eine Automatisierung"
                 runtime.set_guest(call.data["present"], day, by)
             else:
-                runtime.set_vacation(call.data["active"], day)
+                runtime.end_vacation()
         except (ValueError, HomeAssistantError) as err:
             raise ServiceValidationError(str(err)) from err
 
     empty = vol.Schema({})
-    hass.services.async_register(DOMAIN, "good_night", handle, schema=empty)
-    hass.services.async_register(DOMAIN, "good_morning", handle, schema=empty)
+    for name in ("good_night", "good_morning", "end_vacation"):
+        hass.services.async_register(DOMAIN, name, handle, schema=empty)
     hass.services.async_register(
         DOMAIN,
         "set_guest",
         handle,
         schema=vol.Schema({vol.Required("present"): cv.boolean, vol.Optional("until"): cv.date}),
-    )
-    hass.services.async_register(
-        DOMAIN,
-        "set_vacation",
-        handle,
-        schema=vol.Schema({vol.Required("active"): cv.boolean, vol.Optional("until"): cv.date}),
     )

@@ -122,9 +122,7 @@ class Memory:
     door_closed_at: float | None = None
     # What IQHome learned about the home network: name or router → seconds, or -1 = foreign.
     learned: dict[str, dict[str, float]] = field(default_factory=dict)
-    vacation_manual: bool = False
-    vacation_until: str = ""
-    # Switched off by hand: do not start again in the same night.
+    # Ended by hand: do not start again in the same night.
     vacation_paused_until: float | None = None
     # The way back only counts after everybody was really far away.
     approach_armed: bool = False
@@ -614,8 +612,6 @@ class Engine:
             return
 
         if mem.house in (AWAY, VACATION):
-            if mem.house == VACATION:
-                mem.vacation_manual, mem.vacation_until = False, ""
             there = [p.name for p in arrived] or [
                 p.name for p in persons if mem.persons[p.id].state == PRESENT
             ]
@@ -719,21 +715,14 @@ class Engine:
         mem, rules = self.memory, self.config.rules
         nearest = self._nearest(signals)
         limit = rules.vacation_km * 1000
-        if mem.house == AWAY:
-            if mem.vacation_manual and not self._return_day(now):
-                self._set_house(VACATION, "von Hand eingetragen", ts)
-            elif (
-                nearest is not None
-                and nearest > limit
-                and ts >= (mem.vacation_paused_until or 0.0)
-                and in_window(now, rules.vacation_time, rules.wake_from)
-            ):
-                self._set_house(
-                    VACATION, f"nachts alle über {rules.vacation_km:g} km weg", ts
-                )
-        elif mem.vacation_manual and self._return_day(now):
-            mem.vacation_manual, mem.vacation_until = False, ""
-            self._set_house(AWAY, "Rückkehrtag erreicht", ts)
+        if (
+            mem.house == AWAY
+            and nearest is not None
+            and nearest > limit
+            and ts >= (mem.vacation_paused_until or 0.0)
+            and in_window(now, rules.vacation_time, rules.wake_from)
+        ):
+            self._set_house(VACATION, f"nachts alle über {rules.vacation_km:g} km weg", ts)
         if mem.house != VACATION or nearest is None or mem.approach_done:
             return
         if nearest > limit:
@@ -743,17 +732,6 @@ class Engine:
             self._event(
                 "approach", "Ihr seid auf dem Rückweg", f"noch {distance_text(nearest)} entfernt"
             )
-
-    def _return_day(self, now: datetime) -> bool:
-        """The day of return starts in the morning, not at midnight."""
-        try:
-            day = date.fromisoformat(self.memory.vacation_until)
-        except ValueError:
-            return False
-        if now.date() > day:
-            return True
-        start = minutes_of(self.config.rules.wake_from)
-        return now.date() == day and now.hour * 60 + now.minute >= start
 
     # ------------------------------------------------------------------ buttons
     def press_night(self, now: datetime) -> list[Event]:
@@ -788,17 +766,11 @@ class Engine:
         mem.guest_long = bool(until)
         mem.guest_until = end.timestamp()
 
-    def set_vacation(self, on: bool, until: str, now: datetime) -> list[Event]:
-        """Starts when everybody is gone. Without a date it ends with the first arrival."""
+    def end_vacation(self, now: datetime) -> list[Event]:
+        """It starts by itself. Ended by hand, it starts again the next night at the earliest."""
         self._events = []
-        mem = self.memory
-        if on and until and date.fromisoformat(until) <= now.date():
-            raise ValueError("Das Rückkehrdatum muss in der Zukunft liegen")
-        mem.vacation_manual, mem.vacation_until = on, until if on else ""
-        if on:
-            mem.vacation_paused_until = None
-        elif mem.house == VACATION:
+        if self.memory.house == VACATION:
             tonight = window_start(now, self.config.rules.vacation_time)
-            mem.vacation_paused_until = (tonight + timedelta(days=1)).timestamp()
+            self.memory.vacation_paused_until = (tonight + timedelta(days=1)).timestamp()
             self._set_house(AWAY, "Urlaub von Hand beendet", now.timestamp())
         return self._events

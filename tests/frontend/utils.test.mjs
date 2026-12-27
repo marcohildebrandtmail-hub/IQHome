@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  companionState, completeSettings, dateText, dayLabel, durationText, getPath, liveSubscription,
+  companionState, completeSettings, dayLabel, durationText, getPath, liveSubscription,
   joinNames, newPerson, parseSettings, removePath, searchEntities, setPath, shortList, sinceText, unassigned,
 } from "../../custom_components/iqhome/frontend/iqhome-utils.js";
 
@@ -36,8 +36,6 @@ test("times are easy to read", () => {
   assert.equal(durationText(20), "unter 1 Min.");
   assert.equal(durationText(3900), "1 Std. 5 Min.");
   assert.equal(durationText(3 * 86400), "3 Tage");
-  assert.equal(dateText("2026-01-14"), "14.01.2026");
-  assert.equal(dateText(""), "");
 });
 
 test("search needs every word and respects domains and limits", () => {

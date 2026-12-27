@@ -1,16 +1,16 @@
-/* IQHome 0.2.2 · sidebar page, plain ES modules, no build step */
-import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.2.2";
-import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.2.2";
-import { bindForm } from "./iqhome-form.js?v=0.2.2";
+/* IQHome 0.3.0 · sidebar page, plain ES modules, no build step */
+import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.3.0";
+import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.3.0";
+import { bindForm } from "./iqhome-form.js?v=0.3.0";
 import {
   HISTORY_CSS, bindCompare, bindLog, refreshLog, renderCompare, renderLog,
-} from "./iqhome-history.js?v=0.2.2";
-import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.2.2";
-import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.2.2";
-import { callSave, clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.2.2";
+} from "./iqhome-history.js?v=0.3.0";
+import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.3.0";
+import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.3.0";
+import { callSave, clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.3.0";
 
-const FRONTEND_VERSION = "0.2.2";
-const PANEL_TAG = "iqhome-panel-0-2-2";
+const FRONTEND_VERSION = "0.3.0";
+const PANEL_TAG = "iqhome-panel-0-3-0";
 
 const TABS = {
   start: { name: "Start", icon: "mdi:home-heart", render: renderStart, bind: bindStart },
@@ -77,7 +77,7 @@ class IQHomePanel extends HTMLElement {
       if (!this._dirty && before.revision !== state.revision) this._render();
     } else if (this._tab === "log") {
       refreshLog(this);
-    } else if (!["vacation-until", "guest-until"].includes(this.shadowRoot.activeElement?.id)) {
+    } else if (this.shadowRoot.activeElement?.id !== "guest-until") {
       this._render();
     }
   }
