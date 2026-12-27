@@ -3,38 +3,69 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call: # release.yml runs these checks before it publishes
+    inputs:
+      skip_hacs:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
-  unit:
+  code:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
-      - run: python -m pip install ruff pytest-homeassistant-custom-component
-      # The page and its helpers in exactly the versions this Home Assistant expects.
-      - run: |
-          constraints=$(python -c "import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / 'package_constraints.txt')")
-          python -m pip install -c "$constraints" home-assistant-frontend hassil home-assistant-intents habluetooth
+      - run: python -m pip install ruff
       - run: python -m ruff check .
-      - run: python -m pytest -q
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
       - run: for f in custom_components/iqhome/frontend/*.js; do node --check "$f" || exit 1; done
       - run: node --test tests/frontend/*.test.mjs
+  unit:
+    name: Home Assistant ${{ matrix.ha }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest one that hacs.json allows.
+          - ha: "2025.12.0"
+            python: "3.13"
+            packages: pytest-homeassistant-custom-component==0.13.298 pycares<5
+          # Whatever Home Assistant published last.
+          - ha: newest
+            python: "3.14"
+            packages: pytest-homeassistant[bluetooth]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install $PACKAGES
+        env:
+          PACKAGES: ${{ matrix.packages }}
+      # The page and its helpers in exactly the versions this Home Assistant expects.
+      - run: |
+          constraints=$(python -c "import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / 'package_constraints.txt')")
+          python -m pip install -c "$constraints" home-assistant-frontend hassil home-assistant-intents habluetooth
+      - run: python -c "from homeassistant.const import __version__; print('Home Assistant', __version__)"
+      - run: python -m pytest -q
   hassfest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: home-assistant/actions/hassfest@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master, 2026-12-27
   hacs:
+    # Always runs the newest HACS image, so an outside change must not block a release.
+    if: ${{ !inputs.skip_hacs }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hacs/action@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main, 2026-12-27
         with:
           category: integration
           # Description and topics are repository settings, not part of the code.

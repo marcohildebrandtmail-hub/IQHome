@@ -19,10 +19,14 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-)
+
+try:
+    from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+except ImportError:  # Home Assistant before 2026.12
+    from pytest_homeassistant_custom_component.common import (
+        MockConfigEntry,
+        async_fire_time_changed,
+    )
 
 from custom_components.iqhome.const import DOMAIN, VERSION
 from custom_components.iqhome.models import Configuration
