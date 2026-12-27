@@ -32,7 +32,7 @@ Ein einzelnes Zeichen reicht nie. IQHome wägt für jede Person alles ab, was es
 | WLAN mit eurem Namen, aber laut Ortung weit entfernt | ein Hotspot, zählt nicht |
 | Wieder in der Nähe | gleich da. **Da** erst mit WLAN, Tür, Kamera oder wenn die Person bleibt |
 
-Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür und dagegen sprechen. Stimmt es nicht, genügt ein Knopf. Er gilt, bis die Zeichen etwas Neues sagen.
+Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür und dagegen sprechen. Stimmt es nicht, genügt ein Knopf. Er gilt, bis die Zeichen etwas Neues sagen. Ein Sensor, der kurz ausfällt und dann dasselbe meldet wie vorher, zählt nicht als neu.
 
 - **Handy mit der Home-Assistant-App:** Du wählst nur das Handy, IQHome sucht sich die Sensoren selbst. Fehlt ein nützlicher, sagt die Startseite, welchen du in der App einschalten kannst.
 - **Handy, das nur die Zone sendet:** Das lässt sich in der App so einstellen. Dann ist die Zone „Zuhause“ die Grenze, und Garten oder Nachbarschaft unterscheidet IQHome nur mit Koordinaten. Auch der Urlaub beginnt dann nicht von selbst. Ganz ohne Standort zählt das Handy wie eines ohne App.
@@ -44,7 +44,7 @@ Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür
 ## Besuch
 
 - **Bekannter Besuch** wird unter **Regeln** mit Namen eingetragen und wie eine Person erkannt, mit oder ohne App.
-- **Besuch von Hand** ist der Schalter auf der Startseite. Er endet von selbst am nächsten Morgen um 10 Uhr oder an dem Tag, den du einträgst. Sind alle weg und niemand kommt ins Haus, endet er schon nach 15 Minuten.
+- **Besuch von Hand** ist der Schalter auf der Startseite. Er endet von selbst nach der Nacht um 10 Uhr oder an dem Tag, den du einträgst. Schaltest du ihn erst nach Mitternacht ein, ist das noch derselbe Morgen. Sind alle weg und niemand kommt ins Haus, endet er schon nach 15 Minuten.
 
 ## Zustände des Hauses
 

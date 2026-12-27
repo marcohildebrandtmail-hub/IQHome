@@ -1,8 +1,8 @@
-/* IQHome 0.4.0 · Start: how the house is right now, and why */
+/* IQHome 0.4.1 · Start: how the house is right now, and why */
 import {
   HOUSE, PLACES, clock, companionState, dayLabel, escapeHtml, icon, joinNames, nameOf,
   shortList, sinceText,
-} from "./iqhome-utils.js?v=0.4.0";
+} from "./iqhome-utils.js?v=0.4.1";
 
 function bannerHtml(st) {
   const house = HOUSE[st.house.state] || HOUSE.zu_hause;
@@ -102,8 +102,8 @@ function personsHtml(panel) {
   return `<section class="section"><h2>Wer ist da?</h2>${st.persons.map((person) => personHtml(panel, person)).join("")}${children.join("")}</section>`;
 }
 
-const isoDay = (offset) => {
-  const day = new Date(Date.now() + offset * 86400000);
+const today = () => {
+  const day = new Date();
   return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
 };
 
@@ -129,7 +129,7 @@ function guestHtml(panel) {
     ${ask ? notice("mdi:help-circle-outline", `Ihr seid gerade alle weg. Kommt wirklich Besuch ins Haus?
       <div class="btn-row"><button class="btn btn-sm" data-guest="on">Ja, Besuch kommt</button><button class="btn btn-sm btn-primary" data-guest="no">Nein</button></div>`, "warn") : ""}
     ${guest.manual ? `<div class="date-form indent"><label class="field">Endet von selbst: ${escapeHtml(`${dayLabel(guest.until)}, ${clock(guest.until)} Uhr`)}. Länger bis:
-        <input type="date" id="guest-until" min="${isoDay(0)}" value=""></label></div>` : ""}
+        <input type="date" id="guest-until" min="${today()}" value=""></label></div>` : ""}
     ${known.length ? `<div class="known">${known.map((person) => personHtml(panel, person)).join("")}</div>` : ""}
     ${others.length ? `<p class="meta indent known-away">Bekannt, aber nicht da: ${escapeHtml(joinNames(others))}</p>` : ""}`;
 }

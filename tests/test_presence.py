@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -565,6 +567,67 @@ def test_correcting_a_person_counts_until_the_signs_change(smart):
     assert smart.state_of("anna") == PRESENT
     with pytest.raises(ValueError):
         smart.engine.correct("niemand", GONE, smart.signals, smart.now)
+
+
+def test_a_correction_survives_a_sensor_that_is_gone_for_a_while(smart):
+    before = smart.signals.persons["anna"]
+    smart.engine.correct("anna", GONE, smart.signals, smart.now)
+    for unreadable in (
+        replace(before, network=None),
+        replace(before, distance_m=None, exact=False, position_at=None),
+        PersonSignals(),  # everything, like after a restart
+    ):
+        smart.signals.persons["anna"] = unreadable
+        smart.run(5)
+        assert smart.state_of("anna") == GONE
+        smart.signals.persons["anna"] = before
+        smart.run(5)
+        assert smart.state_of("anna") == GONE
+
+
+def test_a_correction_ends_with_a_sign_nobody_could_read_before(smart):
+    smart.change("anna", network=None, distance_m=None, exact=False, position_at=None)
+    smart.engine.correct("anna", PRESENT, smart.signals, smart.now)
+    smart.run(30)
+    assert smart.state_of("anna") == PRESENT
+    smart.phone("anna", NONE, 22500)
+    smart.run(3)
+    assert smart.state_of("anna") == GONE
+
+
+def test_a_correction_outlasts_the_text_of_the_door(smart):
+    """„Anna an der Tür“ only stands for a minute. That it disappears is no news."""
+    smart.change("anna", here="Empfänger")
+    smart.engine.correct("anna", GONE, smart.signals, smart.now)
+    smart.change("anna", here="")
+    smart.run(5)
+    assert smart.state_of("anna") == GONE
+
+
+@pytest.mark.parametrize(
+    ("pressed", "ends"),
+    [
+        ("2026-01-10 21:00", "2026-01-11 10:00"),
+        ("2026-01-10 23:59", "2026-01-11 10:00"),
+        ("2026-01-11 00:30", "2026-01-11 10:00"),  # still the same night
+        ("2026-01-11 04:59", "2026-01-11 10:00"),
+        ("2026-01-11 05:00", "2026-01-12 10:00"),
+        ("2026-01-11 09:55", "2026-01-12 10:00"),  # not after five minutes
+        ("2026-03-29 00:30", "2026-03-29 10:00"),  # the clocks change in this night
+        ("2026-10-25 00:30", "2026-10-25 10:00"),
+    ],
+)
+def test_guests_by_hand_end_after_this_night(pressed, ends):
+    house = House(pressed)
+    house.engine.set_guest(True, "", "", house.now)
+    until = datetime.fromtimestamp(house.engine.memory.guest_until, house.now.tzinfo)
+    assert until.strftime("%Y-%m-%d %H:%M") == ends
+
+
+def test_guests_end_in_the_future_whatever_the_settings_say():
+    house = House("2026-01-11 03:00", {**CONFIG, "rules": {"guest_ends": "02:00"}})
+    house.engine.set_guest(True, "", "", house.now)
+    assert house.engine.memory.guest_until == (house.now + timedelta(hours=23)).timestamp()
 
 
 OUR_ROUTER, STRANGE_ROUTER = "aa:aa:aa:aa:aa:aa", "bb:bb:bb:bb:bb:bb"
