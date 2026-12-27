@@ -66,7 +66,7 @@ def is_on(state: str | None) -> bool:
 
 def needs(action: str, state: str | None) -> bool:
     """Would this action have to do something, given the state of the device?"""
-    if state in NOT_READABLE:
+    if state is None or state in NOT_READABLE:
         return False
     if action in ("off", "notify"):
         return is_on(state)

@@ -119,7 +119,7 @@ class DeviceWatch:
             if action not in ("off", "close", "arm", "start"):
                 continue
             step = wanted.get(group.id)
-            items = {
+            items: dict[str, dict[str, Any]] = {
                 eid: {"id": eid, "ts": None, "by": ""} for eid in (step.entities if step else [])
             }
             for change in self._recent:

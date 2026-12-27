@@ -130,7 +130,8 @@ class IQHomeStore:
     async def _remembers_persons(self) -> bool:
         """Then there were settings. Starting without them would also forget these persons."""
         try:
-            return bool((await self._state.async_load())["memory"]["persons"])
+            data: Any = await self._state.async_load()
+            return bool(data["memory"]["persons"])
         except Exception:  # noqa: BLE001 - then nobody knows, and it starts new as well
             return False
 

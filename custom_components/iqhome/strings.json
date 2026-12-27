@@ -2,53 +2,55 @@
   "config": {
     "step": {
       "user": {
-        "title": "IQHome einrichten",
-        "description": "IQHome erkennt, wer da ist und in welchem Zustand das Haus ist. Diese Version liest nur mit: Sie schreibt auf, was sie tun würde, und schaltet nichts."
+        "title": "Set up IQHome",
+        "description": "IQHome recognises who is at home and which state the house is in. This version only reads along: it writes down what it would do and switches nothing. The IQHome page itself is in German."
       }
-    },
-    "abort": {
-      "single_instance_allowed": "IQHome ist bereits eingerichtet."
     }
   },
   "entity": {
+    "binary_sensor": {
+      "guest": {
+        "name": "Guests"
+      }
+    },
     "sensor": {
       "house": {
-        "name": "Haus",
+        "name": "House",
         "state": {
-          "zu_hause": "Zu Hause",
-          "abwesend": "Abwesend",
-          "nacht": "Nacht",
-          "urlaub": "Urlaub"
+          "zu_hause": "Home",
+          "abwesend": "Away",
+          "nacht": "Night",
+          "urlaub": "Vacation"
         }
       }
     }
   },
   "services": {
     "good_night": {
-      "name": "Gute Nacht",
-      "description": "Sagt IQHome, dass alle im Bett sind. Es wird nichts geschaltet."
+      "name": "Good night",
+      "description": "Tells IQHome that everybody is in bed. Nothing is switched."
     },
     "good_morning": {
-      "name": "Aufgestanden",
-      "description": "Sagt IQHome, dass jemand aufgestanden ist. Es wird nichts geschaltet."
+      "name": "Good morning",
+      "description": "Tells IQHome that somebody got up. Nothing is switched."
     },
     "set_guest": {
-      "name": "Besuch setzen",
-      "description": "Solange Besuch da ist, gilt das Haus nicht als leer. Ohne Datum endet das am nächsten Morgen.",
+      "name": "Set guests",
+      "description": "As long as there are guests, the house does not count as empty. Without a date this ends the next morning.",
       "fields": {
         "present": {
-          "name": "Besuch ist da",
-          "description": "An, wenn Besuch da ist."
+          "name": "Guests are here",
+          "description": "On while there are guests."
         },
         "until": {
-          "name": "Bis",
-          "description": "Letzter Tag mit Besuch. Ohne Datum endet es am nächsten Morgen."
+          "name": "Until",
+          "description": "Last day with guests. Without a date it ends the next morning."
         }
       }
     },
     "end_vacation": {
-      "name": "Urlaub beenden",
-      "description": "Beendet einen laufenden Urlaub. Er beginnt von allein und wieder frühestens in der nächsten Nacht."
+      "name": "End vacation",
+      "description": "Ends a running vacation. It starts by itself, and again the next night at the earliest."
     }
   }
 }

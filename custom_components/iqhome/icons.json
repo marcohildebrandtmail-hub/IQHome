@@ -1,0 +1,42 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "child": {
+        "default": "mdi:sleep-off",
+        "state": {
+          "on": "mdi:sleep"
+        }
+      },
+      "guest": {
+        "default": "mdi:account-off-outline",
+        "state": {
+          "on": "mdi:account-group"
+        }
+      }
+    },
+    "sensor": {
+      "house": {
+        "default": "mdi:home-heart",
+        "state": {
+          "abwesend": "mdi:home-export-outline",
+          "nacht": "mdi:weather-night",
+          "urlaub": "mdi:palm-tree"
+        }
+      }
+    }
+  },
+  "services": {
+    "end_vacation": {
+      "service": "mdi:palm-tree"
+    },
+    "good_morning": {
+      "service": "mdi:weather-sunset-up"
+    },
+    "good_night": {
+      "service": "mdi:weather-night"
+    },
+    "set_guest": {
+      "service": "mdi:account-group"
+    }
+  }
+}

@@ -59,7 +59,9 @@ class Comparison:
         if not isinstance(data, dict):
             return cls()
         out = cls(since=data.get("since"))
-        days = data.get("days") if isinstance(data.get("days"), dict) else {}
+        days = data.get("days")
+        if not isinstance(days, dict):
+            days = {}
         if any(isinstance(value, list) for value in days.values()):  # saved by 0.1
             days = {HOUSE: days}
         for key, values in days.items():

@@ -135,11 +135,9 @@ def _combine(base: Any, edited: Any, current: Any, path: Path, conflicts: list[s
         out = {}
         for key in dict.fromkeys([*current, *edited]):
             deeper = (*path, LABELS.get(key, str(key)))
-            sides = (side.get(key, _MISSING) for side in (base, edited, current))
-            if key in _WITH_ID and not path:
-                value = _combine_items(*sides, deeper, conflicts)
-            else:
-                value = _combine(*sides, deeper, conflicts)
+            join = _combine_items if key in _WITH_ID and not path else _combine
+            old, new, now = (side.get(key, _MISSING) for side in (base, edited, current))
+            value = join(old, new, now, deeper, conflicts)
             if value is not _MISSING:
                 out[key] = value
         return out
@@ -151,19 +149,23 @@ def _by_id(items: Any) -> dict[str, Any] | None:
     """None: something in it has no own id."""
     if not isinstance(items, list):
         return None
-    out = {item.get("id"): item for item in items if isinstance(item, dict)}
-    return out if len(out) == len(items) and all(isinstance(key, str) for key in out) else None
+    out = {}
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(key := item.get("id"), str) or key in out:
+            return None
+        out[key] = item
+    return out
 
 
 def _combine_items(base: Any, edited: Any, current: Any, path: Path, conflicts: list[str]) -> Any:
-    sides = [_by_id(items) for items in (base, edited, current)]
-    if None in sides or base in (edited, current):
+    before, mine, theirs = (_by_id(items) for items in (base, edited, current))
+    if before is None or mine is None or theirs is None or base in (edited, current):
         return _combine(base, edited, current, path, conflicts)
     out = []
-    for key in dict.fromkeys([*sides[2], *sides[1]]):
-        items = [side.get(key, _MISSING) for side in sides]
-        name = next((str(i.get("name") or "") for i in items[1:] if i is not _MISSING), "")
-        value = _combine(*items, (*path, name), conflicts)
+    for key in dict.fromkeys([*theirs, *mine]):
+        old, new, now = (side.get(key, _MISSING) for side in (before, mine, theirs))
+        name = str((now if new is _MISSING else new).get("name") or "")
+        value = _combine(old, new, now, (*path, name), conflicts)
         if value is not _MISSING:
             out.append(value)
     return out

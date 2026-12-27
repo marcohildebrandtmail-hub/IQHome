@@ -1,8 +1,8 @@
-/* IQHome 0.4.2 · Vergleich and Protokoll */
-import { realHtml, stepsHtml } from "./iqhome-start.js?v=0.4.2";
+/* IQHome · Vergleich and Protokoll */
+import { realHtml, stepsHtml } from "./iqhome-start.js";
 import {
   HOUSE, clock, clockSeconds, dayLabel, durationText, escapeHtml, icon, nameOf, shortList,
-} from "./iqhome-utils.js?v=0.4.2";
+} from "./iqhome-utils.js";
 
 const PAGE = 60;
 

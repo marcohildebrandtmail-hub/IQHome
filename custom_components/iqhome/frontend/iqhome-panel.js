@@ -1,16 +1,20 @@
-/* IQHome 0.4.2 · sidebar page, plain ES modules, no build step */
-import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.4.2";
-import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.4.2";
-import { bindForm } from "./iqhome-form.js?v=0.4.2";
+/* IQHome · sidebar page, plain ES modules, no build step */
+import { DESIGN_CSS, LOGO } from "./iqhome-design.js";
+import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js";
+import { bindForm } from "./iqhome-form.js";
 import {
   HISTORY_CSS, bindCompare, bindLog, refreshLog, renderCompare, renderLog,
-} from "./iqhome-history.js?v=0.4.2";
-import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.4.2";
-import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.4.2";
-import { callSave, clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.4.2";
+} from "./iqhome-history.js";
+import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js";
+import { START_CSS, bindStart, renderStart } from "./iqhome-start.js";
+import {
+  callSave, clone, escapeHtml, icon, liveSubscription, rememberFocus, restoreFocus,
+} from "./iqhome-utils.js";
 
-const FRONTEND_VERSION = "0.4.2";
-const PANEL_TAG = "iqhome-panel-0-4-2";
+// The folder in the address carries the version: /iqhome_static/<version>/iqhome-panel.js
+// So a browser never mixes the files of two versions.
+const FRONTEND_VERSION = new URL(".", import.meta.url).pathname.split("/").at(-2);
+const PANEL_TAG = `iqhome-panel-${FRONTEND_VERSION.replaceAll(".", "-")}`;
 
 const TABS = {
   start: { name: "Start", icon: "mdi:home-heart", render: renderStart, bind: bindStart },
@@ -129,7 +133,8 @@ class IQHomePanel extends HTMLElement {
   async _press(message) {
     try {
       this._state = await this._hass.callWS({ type: "iqhome/button", ...message });
-      this.shadowRoot.activeElement?.blur();
+      // While the cursor is in the date, live updates wait.
+      if (this.shadowRoot.activeElement?.id === "guest-until") this.shadowRoot.activeElement.blur();
       this._render();
     } catch (err) {
       this._toast(err?.message || String(err), true);
@@ -205,7 +210,9 @@ class IQHomePanel extends HTMLElement {
 
     const tab = TABS[this._tab];
     // Everything is drawn anew, so remember where the cursor was.
-    const focused = root.activeElement?.closest?.("[data-picker]")?.dataset.picker;
+    const active = root.activeElement;
+    const focused = active?.closest?.("[data-picker]")?.dataset.picker;
+    const before = content.contains(active) && rememberFocus(content, active);
     content.innerHTML = tab.render(this);
     if (tab.form) bindForm(this, content);
     tab.bind?.(this, content);
@@ -214,6 +221,8 @@ class IQHomePanel extends HTMLElement {
     if (focused) {
       const picker = [...content.querySelectorAll("[data-picker]")].find((el) => el.dataset.picker === focused);
       picker?.querySelector("[data-add]").focus({ preventScroll: true });
+    } else if (before) {
+      restoreFocus(content, before);
     }
     this._renderSaveBar();
   }

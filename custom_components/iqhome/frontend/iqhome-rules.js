@@ -1,8 +1,8 @@
-/* IQHome 0.4.2 · Regeln: who lives here, and which signs mean what */
+/* IQHome · Regeln: who lives here, and which signs mean what */
 import {
   box, chooseFrom, entityList, field, members, more, oneEntity, signList,
-} from "./iqhome-form.js?v=0.4.2";
-import { clockSeconds, completeSettings, dayLabel, escapeHtml, icon, parseSettings } from "./iqhome-utils.js?v=0.4.2";
+} from "./iqhome-form.js";
+import { clockSeconds, completeSettings, dayLabel, escapeHtml, icon, parseSettings } from "./iqhome-utils.js";
 
 const MOTION = ["binary_sensor"];
 const number = (min, step = 1) => ({ type: "number", attrs: `min="${min}" step="${step}" inputmode="decimal"` });

@@ -1,4 +1,4 @@
-/* IQHome 0.4.2 · helpers without a page, all testable with Node */
+/* IQHome · helpers without a page, all testable with Node */
 
 export const HOUSE = {
   zu_hause: { name: "Zu Hause", icon: "mdi:home-heart" },
@@ -238,6 +238,26 @@ export async function callSave(hass, msg) {
   }
 }
 
+const focusable = "button, input, select, textarea, summary, a[href]";
+const focusName = (el) => JSON.stringify([
+  el.tagName, el.id, { ...el.dataset }, el.closest("[data-box]")?.dataset.box, el.getAttribute("type"),
+]);
+
+/** Who works with the keyboard must not start at the top again whenever the page is drawn anew. */
+export function rememberFocus(content, el) {
+  const name = focusName(el);
+  const same = [...content.querySelectorAll(focusable)].filter((other) => focusName(other) === name);
+  return { name, index: same.indexOf(el), label: el.getAttribute("aria-label") };
+}
+
+export function restoreFocus(content, { name, index, label }) {
+  const all = [...content.querySelectorAll(focusable)];
+  // A switch that was pressed means something else now, but it is still called the same.
+  const el = all.filter((other) => focusName(other) === name)[index]
+    || (label && all.find((other) => other.getAttribute("aria-label") === label));
+  if (el) el.focus({ preventScroll: true });
+}
+
 /** Text from a file or the clipboard → settings. Throws a readable error. */
 export function parseSettings(text) {
   let data;
@@ -246,12 +266,14 @@ export function parseSettings(text) {
   } catch {
     throw new Error("Das ist kein gültiger Text. Bitte die ganze Datei einfügen.");
   }
-  const known = [
-    "persons", "guests", "cars", "house", "children", "guest_signs", "openings", "rules", "night", "compare", "groups",
-    "partial",
-  ];
-  if (!data || typeof data !== "object" || Array.isArray(data) || !known.some((key) => key in data)) {
+  const known = [...Object.keys(SHAPE), "partial"];
+  if (!isObject(data) || !known.some((key) => key in data)) {
     throw new Error("Darin stehen keine Einstellungen von IQHome.");
+  }
+  for (const [key, shape] of Object.entries(SHAPE)) {
+    if (key in data && !fits(data[key], shape)) {
+      throw new Error(`In der Datei stimmt der Teil „${PART_NAMES[key]}“ (${key}) nicht. Es wurde nichts übernommen.`);
+    }
   }
   return Object.fromEntries(known.filter((key) => key in data).map((key) => [key, data[key]]));
 }
@@ -267,42 +289,81 @@ export function newCar() {
   return { id: newId(), name: "", bluetooth: [], driving: [], location_entity: "", drivers: [] };
 }
 
-/** A file marked "partial" only adds to what is there: same id or same name is the same thing. */
-function addTo(current, incoming) {
-  const out = clone(current);
-  for (const item of incoming) {
-    const name = String(item.name || "").toLowerCase();
-    const index = out.findIndex((other) => other.id === item.id || (name && other.name.toLowerCase() === name));
-    if (index < 0) out.push(item);
-    else out[index] = { ...out[index], ...item, id: out[index].id };
+const TEXTS = [""];
+const SIGN = { entity_id: "", test: "", value: "", attribute: "", person: "" };
+const PERSON = { ...newPerson(), phones: TEXTS, macs: TEXTS, network_signs: [SIGN], here_signs: [SIGN], old_signs: [SIGN] };
+/** What belongs where. Lists show one item. */
+const SHAPE = {
+  persons: [PERSON], guests: [PERSON],
+  cars: [{ ...newCar(), bluetooth: TEXTS, driving: [SIGN], drivers: TEXTS }],
+  children: [{ id: "", name: "", signs: [SIGN] }],
+  guest_signs: [SIGN], openings: TEXTS,
+  groups: [{ id: "", name: "", icon: "", returns: "", note: "", entities: TEXTS, actions: {} }],
+  house: { wifi_names: TEXTS, router_ids: TEXTS, doors: TEXTS, cameras: TEXTS, motion: TEXTS, robots: TEXTS },
+  rules: {},
+  night: { bed_sensors: TEXTS, quiet_sensors: TEXTS, wake_sensors: TEXTS, charging: [SIGN], awake: [SIGN] },
+  compare: { away: [SIGN], night: [SIGN], vacation: [SIGN], guest: [SIGN] },
+};
+const PART_NAMES = {
+  persons: "Personen", guests: "Bekannter Besuch", cars: "Autos", children: "Kinder", guest_signs: "Zeichen für Besuch",
+  openings: "Fenster und Türen", groups: "Geräte", house: "Türen, Kameras, Melder und WLAN", rules: "Zeiten und Entfernungen",
+  night: "Nacht", compare: "Vergleich",
+};
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+function fits(value, shape) {
+  if (Array.isArray(shape)) {
+    return Array.isArray(value) && value.every((item) => (shape === TEXTS ? typeof item === "string" : fits(item, shape[0])));
   }
-  return out;
+  if (isObject(shape)) return isObject(value) && Object.entries(value).every(([key, item]) => (key in shape ? fits(item, shape[key]) : !isObject(item)));
+  return typeof value !== "object";
+}
+
+function sameItem(one, other) {
+  if (!isObject(one) || !isObject(other)) return one === other;
+  if ("entity_id" in one) {
+    return Object.keys(SIGN).every((key) => String(one[key] ?? (key === "test" ? "on" : "")) === String(other[key] ?? (key === "test" ? "on" : "")));
+  }
+  const name = String(other.name || "").toLowerCase();
+  return (Boolean(other.id) && one.id === other.id) || (Boolean(name) && String(one.name || "").toLowerCase() === name);
+}
+
+/**
+ * A file marked "partial" only adds to what is there, on every level. Same id or same name is
+ * the same thing. A single value in the file replaces the old one, an empty one does not.
+ */
+function addTo(current, incoming) {
+  if (Array.isArray(incoming)) {
+    const out = [...(current || [])];
+    for (const item of incoming) {
+      const index = out.findIndex((other) => sameItem(other, item));
+      if (index < 0) out.push(item);
+      else if (isObject(item)) out[index] = { ...addTo(out[index], item), ...("id" in out[index] ? { id: out[index].id } : {}) };
+    }
+    return out;
+  }
+  if (isObject(incoming)) {
+    const out = { ...current };
+    for (const [key, value] of Object.entries(incoming)) out[key] = addTo(out[key], value);
+    return out;
+  }
+  return incoming === "" ? current ?? "" : incoming;
 }
 
 /** What the page needs to draw a form, also when an imported file leaves parts out. */
 export function completeSettings({ partial, ...data }, current) {
-  const merged = { ...clone(current), ...clone(data) };
-  for (const part of ["rules", "night", "compare", "house"]) {
-    merged[part] = { ...clone(current[part]), ...(data[part] || {}) };
-  }
-  for (const list of ["persons", "guests", "cars", "children", "guest_signs", "openings", "groups"]) {
-    if (!Array.isArray(merged[list])) merged[list] = [];
-    else if (partial && ["persons", "guests", "cars", "children", "groups"].includes(list) && data[list]) {
-      merged[list] = addTo(current[list], clone(data[list]));
-    }
-  }
+  const merged = partial ? addTo(clone(current), clone(data)) : { ...clone(current), ...clone(data) };
   if (partial) {
     // The file may know people by another id than the page does.
     const known = {};
     for (const list of ["persons", "guests"]) {
-      for (const { id, name } of data[list] || []) {
-        known[id] = merged[list].find((other) => other.id === id || (name && other.name.toLowerCase() === name.toLowerCase()))?.id;
+      for (const person of data[list] || []) {
+        if (person.id) known[person.id] = merged[list].find((other) => sameItem(other, person)).id;
       }
     }
-    merged.cars = merged.cars.map((car) => ({ ...car, drivers: (car.drivers || []).map((id) => known[id] || id) }));
-    for (const [key, values] of Object.entries(data.house || {})) {
-      merged.house[key] = [...new Set([...current.house[key], ...values])];
-    }
+    merged.cars = merged.cars.map((car) => ({ ...car, drivers: [...new Set((car.drivers || []).map((id) => known[id] || id))] }));
+  } else {
+    for (const part of ["rules", "night", "compare", "house"]) merged[part] = { ...clone(current[part]), ...clone(data[part] || {}) };
   }
   merged.persons = merged.persons.map((person) => ({ ...newPerson(), ...person }));
   merged.guests = merged.guests.map((person) => ({ ...newPerson(), ...person }));

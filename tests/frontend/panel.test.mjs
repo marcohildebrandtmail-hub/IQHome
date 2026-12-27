@@ -10,7 +10,7 @@ globalThis.customElements = { get: () => undefined, define: (tag, cls) => { Pane
 await import("../../custom_components/iqhome/frontend/iqhome-panel.js");
 
 const settings = (yard, away = 500) => ({ rules: { yard_m: yard, away_distance_m: away }, persons: [] });
-const state = (revision, config) => ({ version: "0.4.2", revision, config });
+const state = (revision, config) => ({ version: "1.2.3", revision, config });
 
 function open(answer) {
   const panel = new Panel();

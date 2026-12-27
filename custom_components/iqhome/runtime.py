@@ -7,6 +7,7 @@ call a service: a test makes sure of that.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
@@ -47,6 +48,8 @@ from .presence import PersonSignals, evidence
 from .settings import ConflictError, check, combine
 from .signals import Network, Sources, any_sign, build_signals, read_old_state, unusable
 from .store import IQHomeStore
+
+_LOGGER = logging.getLogger(__name__)
 
 TICK = timedelta(seconds=20)
 CHECK_AFTER_SECONDS = 120
@@ -159,7 +162,7 @@ class IQHomeRuntime:
             await self.store.async_flush(self._state_data(), self._journal_data())
 
     @callback
-    def _before_stop(self, _event: Event) -> None:
+    def _before_stop(self, _event: Event[Any]) -> None:
         """Not everything is written at once: the last motion, the minutes of the comparison."""
         self.store.save_state(self._state_data)
         self.store.save_journal(self._journal_data)
@@ -192,7 +195,7 @@ class IQHomeRuntime:
         return True
 
     @callback
-    def _registry_changed(self, _event: Event) -> None:
+    def _registry_changed(self, _event: Event[Any]) -> None:
         """Many changes come at once, for example when an integration is loaded."""
         if self._unsub_look is not None:
             return
@@ -209,7 +212,7 @@ class IQHomeRuntime:
         self._unsub_look = async_call_later(self.hass, REGISTRY_QUIET_SECONDS, look)
 
     @callback
-    def _changed(self, _event: Event) -> None:
+    def _changed(self, _event: Event[Any]) -> None:
         self.evaluate()
 
     @callback
@@ -226,7 +229,7 @@ class IQHomeRuntime:
         for sign in self.config.signs():
             state = self.hass.states.get(sign.entity_id)
             key = (sign.entity_id, sign.attribute, sign.test, sign.value)
-            if not unusable(sign, state):
+            if state is None or not unusable(sign, state):
                 if self._unusable.get(key):
                     del self._unusable[key]
                 continue
@@ -238,12 +241,12 @@ class IQHomeRuntime:
 
     # ------------------------------------------------------ what really happens
     @callback
-    def _source(self, event: Event) -> None:
+    def _source(self, event: Event[Any]) -> None:
         name = event.data.get("name") or event.data.get("entity_id") or "Automatisierung"
         self.devices.automation_started(event.context.id, str(name))
 
     @callback
-    def _device_changed(self, event: Event) -> None:
+    def _device_changed(self, event: Event[Any]) -> None:
         before, after = event.data["old_state"], event.data["new_state"]
         if before is None or after is None or self.stopped:
             return
@@ -386,7 +389,7 @@ class IQHomeRuntime:
         def there(value: bool | None) -> str | None:
             return None if value is None else (PRESENT if value else GONE)
 
-        out = []
+        out: list[tuple[str, str, str | None, str | None, str]] = []
         if self.config.compare.configured:
             old = read_old_state(self.config, get)
             out.append((HOUSE, "Haus", old, memory.house, memory.house_why))
@@ -434,6 +437,7 @@ class IQHomeRuntime:
         }
 
     def _log(self, kind: str, text: str, why: str = "", **data: Any) -> None:
+        _LOGGER.debug("%s (%s)", text, why or kind)
         self.journal.add(dt_util.now().timestamp(), kind, text, why, **data)
         self.store.save_journal(self._journal_data)
 

@@ -16,6 +16,9 @@ from .const import DOMAIN, PLACE_NAMES, PRESENT, SIGNAL_UPDATE, UNKNOWN
 from .entity import IQHomeEntity
 from .runtime import IQHomeRuntime
 
+# Nothing is asked for, everything comes from the runtime.
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
@@ -27,7 +30,7 @@ async def async_setup_entry(
     def sync() -> None:
         """Persons and children can be added, renamed and removed in the panel."""
         wanted: dict[str, tuple[type[IQHomeBinarySensor], str, str]] = {
-            "guest": (GuestSensor, "", "Besuch")
+            "guest": (GuestSensor, "", "")
         }
         for person in runtime.config.everybody():
             wanted[f"person_{person.id}"] = (PersonSensor, person.id, f"{person.name} da")
@@ -58,10 +61,12 @@ class IQHomeBinarySensor(IQHomeEntity, BinarySensorEntity):
     def __init__(self, runtime: IQHomeRuntime, key: str, item_id: str, name: str) -> None:
         super().__init__(runtime, key)
         self.item_id = item_id
-        self._attr_name = name
+        self.rename(name)
 
     def rename(self, name: str) -> None:
-        self._attr_name = name
+        """Without a name it has the one from the translations."""
+        if name:
+            self._attr_name = name
 
     def _memory(self, items: dict[str, Any]) -> Any:
         return items.get(self.item_id)
@@ -88,7 +93,7 @@ class PersonSensor(IQHomeBinarySensor):
 
 
 class ChildSensor(IQHomeBinarySensor):
-    _attr_icon = "mdi:sleep"
+    _attr_translation_key = "child"
 
     @property
     def is_on(self) -> bool | None:
@@ -98,6 +103,7 @@ class ChildSensor(IQHomeBinarySensor):
 
 class GuestSensor(IQHomeBinarySensor):
     _attr_device_class = BinarySensorDeviceClass.PRESENCE
+    _attr_translation_key = "guest"
 
     @property
     def is_on(self) -> bool:

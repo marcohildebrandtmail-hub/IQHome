@@ -5,12 +5,14 @@
         "title": "IQHome einrichten",
         "description": "IQHome erkennt, wer da ist und in welchem Zustand das Haus ist. Diese Version liest nur mit: Sie schreibt auf, was sie tun würde, und schaltet nichts."
       }
-    },
-    "abort": {
-      "single_instance_allowed": "IQHome ist bereits eingerichtet."
     }
   },
   "entity": {
+    "binary_sensor": {
+      "guest": {
+        "name": "Besuch"
+      }
+    },
     "sensor": {
       "house": {
         "name": "Haus",

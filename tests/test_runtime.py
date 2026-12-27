@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_READ_ONLY, GROUP_ID_USER
+from homeassistant.components import frontend
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     EVENT_CALL_SERVICE,
@@ -83,6 +84,7 @@ def at_home(hass, person: str, home: bool = True) -> None:
 async def world(hass):
     """The home without IQHome."""
     await hass.config.async_set_time_zone("Europe/Berlin")
+    hass.config.language = "de"
     for person in ("anna", "ben"):
         at_home(hass, person)
     for entity_id in ("bett", "wohnzimmer", "treppe", "fenster"):
@@ -1001,3 +1003,44 @@ async def test_visitor_is_found_by_the_address_in_the_network(clock, world, entr
             "name": "handy-12", "home": True,
         }
     ]
+
+
+async def test_a_failed_start_leaves_nothing_behind(world, monkeypatch):
+    """Otherwise the page stays in the side bar and the old runtime keeps on listening."""
+    entry = MockConfigEntry(domain=DOMAIN, title="IQHome")
+    entry.add_to_hass(world)
+    forward = world.config_entries.async_forward_entry_setups
+    started = []
+
+    async def broken(entry, _platforms):
+        started.append(entry.runtime_data)
+        raise RuntimeError("no platforms today")
+
+    monkeypatch.setattr(world.config_entries, "async_forward_entry_setups", broken)
+    assert not await world.config_entries.async_setup(entry.entry_id)
+    assert started[0].stopped
+    assert DOMAIN not in world.data[frontend.DATA_PANELS]
+
+    monkeypatch.setattr(world.config_entries, "async_forward_entry_setups", forward)
+    assert await world.config_entries.async_reload(entry.entry_id)
+    assert entry.state is ConfigEntryState.LOADED
+    assert DOMAIN in world.data[frontend.DATA_PANELS]
+    assert not entry.runtime_data.stopped
+
+
+async def test_a_refused_unload_keeps_iqhome_running(world, entry, monkeypatch):
+    runtime = entry.runtime_data
+
+    async def refuse(_entry, _platforms):
+        return False
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.config_entries, "async_unload_platforms", refuse)
+        assert not await world.config_entries.async_unload(entry.entry_id)
+    assert not runtime.stopped
+    assert DOMAIN in world.data[frontend.DATA_PANELS]
+
+    entry.mock_state(world, ConfigEntryState.LOADED)
+    assert await world.config_entries.async_unload(entry.entry_id)
+    assert runtime.stopped
+    assert DOMAIN not in world.data[frontend.DATA_PANELS]

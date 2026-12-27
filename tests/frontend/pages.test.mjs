@@ -21,7 +21,7 @@ const gast = { ...anna, id: "gast", name: "Gast", state: "weg", place: "unterweg
 
 function state(extra = {}) {
   return {
-    version: "0.4.2", ready: true, revision: 0, old_states: { house: "zu_hause" },
+    version: "1.2.3", ready: true, revision: 0, old_states: { house: "zu_hause" },
     house: { state: "zu_hause", since: ts, why: "", walk_since: null },
     persons: [anna], guests: [gast],
     children: [], companions: [], last_change: null,
@@ -40,22 +40,25 @@ function state(extra = {}) {
 }
 const panel = (extra) => ({ _state: state(extra), _hass: { states: {} }, _open: new Set(), _queries: {} });
 
-test("one version everywhere", () => {
-  const { version } = JSON.parse(readFileSync(new URL("manifest.json", FOLDER)));
-  assert.match(readFileSync(new URL("const.py", FOLDER), "utf8"), new RegExp(`^VERSION = "${version}"$`, "m"));
+test("the version only stands in the manifest", () => {
   for (const file of readdirSync(new URL("frontend/", FOLDER)).filter((item) => item.endsWith(".js"))) {
     const text = readFileSync(new URL(`frontend/${file}`, FOLDER), "utf8");
-    assert.ok(text.startsWith(`/* IQHome ${version} ·`), `${file}: Kopfzeile`);
-    for (const [, used] of text.matchAll(/from "\.\/[\w-]+\.js(.*?)"/g)) assert.equal(used, `?v=${version}`, file);
+    assert.doesNotMatch(text, /\d+\.\d+\.\d+(?!\d*[.\d]*px)/, file);
+    for (const [, used] of text.matchAll(/from "(.*?)"/g)) assert.match(used, /^\.\/iqhome-[a-z]+\.js$/, file);
   }
-  const main = readFileSync(new URL("frontend/iqhome-panel.js", FOLDER), "utf8");
-  assert.ok(main.includes(`"iqhome-panel-${version.replaceAll(".", "-")}"`));
-  assert.ok(main.includes(`FRONTEND_VERSION = "${version}"`));
 });
 
-test("translations are the same as strings.json", () => {
-  const strings = readFileSync(new URL("strings.json", FOLDER), "utf8");
-  for (const lang of ["de", "en"]) assert.equal(readFileSync(new URL(`translations/${lang}.json`, FOLDER), "utf8"), strings);
+test("both languages have the same texts", () => {
+  const read = (file) => JSON.parse(readFileSync(new URL(file, FOLDER), "utf8"));
+  const keys = (data, path = "") => Object.entries(data).flatMap(([key, value]) =>
+    (typeof value === "object" ? keys(value, `${path}.${key}`) : [`${path}.${key}`]));
+  const [de, en, strings] = ["translations/de.json", "translations/en.json", "strings.json"].map(read);
+  assert.deepEqual(strings, en);
+  assert.deepEqual(keys(de).sort(), keys(en).sort());
+  assert.match(en.services.good_night.description, /Nothing is switched/);
+  assert.match(de.services.good_night.description, /Es wird nichts geschaltet/);
+  const { version } = read("manifest.json");
+  assert.match(version, /^\d+\.\d+\.\d+$/);
 });
 
 test("start says that nothing is switched and offers the fitting button", () => {
@@ -88,6 +91,8 @@ test("start leads through the first steps", () => {
   assert.equal(withoutSigns({ phones: [], trackers: 1 }, newPerson()), false);
   const off = panel({ persons: [{ ...anna, phones: [{ name: "Annas Handy", missing: ["WLAN-BSSID"] }] }] });
   assert.match(renderStart(off), /in der App noch aus[\s\S]*Annas Handy<\/strong> \(Anna\): WLAN-BSSID/);
+  blind._state.ready = false; // nobody knows yet, Home Assistant is still starting
+  assert.doesNotMatch(renderStart(blind), /noch kein Handy gewählt/);
   const learning = panel();
   learning._state.config.house.wifi_names = [];
   assert.match(renderStart(learning), /kennt euer WLAN noch nicht/);
