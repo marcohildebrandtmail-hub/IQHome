@@ -8,7 +8,8 @@ from typing import Any
 from .const import NIGHT, VACATION
 
 KEEP_DAYS = 35
-MAX_ENTRIES = 12000
+# More would make the file, which is written as a whole, too large.
+MAX_ENTRIES = 6000
 
 # Topic → kinds of entries. Entries of 0.1 (conflict, reminder) stay readable.
 TOPICS = {

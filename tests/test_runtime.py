@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_READ_ONLY, GROUP_ID_USER
@@ -19,8 +20,11 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized, Unkno
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.json import json_bytes
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
+from homeassistant.util.json import json_loads
 
 try:
     from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -30,6 +34,7 @@ except ImportError:  # Home Assistant before 2026.12
         async_fire_time_changed,
     )
 
+from custom_components.iqhome import websocket_api
 from custom_components.iqhome.const import DOMAIN, SIGNAL_UPDATE, VERSION
 from custom_components.iqhome.models import Configuration
 
@@ -441,7 +446,7 @@ async def test_a_phone_that_only_tells_its_zone(clock, world, entry):
     await clock(5)
     anna, ben = (world.states.get(f"binary_sensor.iqhome_{p}_da") for p in ("anna", "ben"))
     assert (anna.state, anna.attributes["grund"]) == ("off", "laut Handy nicht zu Hause")
-    assert (ben.state, ben.attributes["grund"]) == ("off", "11,1 km entfernt")
+    assert (ben.state, ben.attributes["grund"]) == ("off", "11 km entfernt")
     assert world.states.get("sensor.iqhome_haus").state == "abwesend"
 
 
@@ -565,6 +570,92 @@ async def test_page_gets_live_updates_also_after_a_reload(clock, world, entry, p
     states = []
     while "nacht" not in states:
         states.append((await page.receive_json())["event"]["house"]["state"])
+
+
+async def test_the_page_only_gets_what_changed(clock, world, entry, page):
+    await page.send_json_auto_id({"type": "iqhome/subscribe", "changes": True})
+    assert (await page.receive_json())["success"]
+    assert (await page.receive_json())["event"] == json_loads(
+        json_bytes(entry.runtime_data.snapshot())
+    )
+    world.states.async_set("switch.kim", "on")
+    assert set((await page.receive_json())["event"]) == {"children"}
+
+
+async def test_all_changes_together_are_the_whole_state(clock, world, entry):
+    """Also what is added later to something that was already sent."""
+    shown, sizes = {}, []
+
+    def receive(message: dict) -> None:
+        changes = json_loads(json_bytes(message["event"]))
+        shown.update(changes)
+        sizes.append(len(changes))
+
+    page = SimpleNamespace(
+        user=SimpleNamespace(is_admin=True),
+        subscriptions={},
+        send_result=lambda _id: None,
+        send_message=receive,
+    )
+    websocket_api.ws_subscribe(world, page, {"id": 1, "changes": True})
+
+    def same() -> bool:
+        entry.runtime_data.publish()
+        return shown == json_loads(json_bytes(entry.runtime_data.snapshot()))
+
+    assert same()
+    for person in ("anna", "ben"):
+        at_home(world, person, False)
+    await clock(3)
+    assert same()
+    assert shown["last_change"]["real"][0]["items"][0]["ts"] is None
+    world.states.async_set("light.decke", "off")
+    await clock(2)
+    assert same()
+    assert shown["last_change"]["real"][0]["items"][0]["ts"] is not None
+    assert max(sizes[1:]) < sizes[0]
+    page.subscriptions[1]()
+
+
+async def test_small_moves_do_not_fill_the_history(clock, world, entry):
+    """Every state change is a line in the database of Home Assistant."""
+    persons = [
+        {**person, "location_entity": f"device_tracker.{person['id']}"}
+        for person in SETTINGS["persons"]
+    ]
+    await entry.runtime_data.save_config({**SETTINGS, "persons": persons})
+    lines = []
+    async_track_state_change_event(world, "binary_sensor.iqhome_anna_da", lines.append)
+    for step in range(60):
+        world.states.async_set(
+            "device_tracker.anna",
+            "home",
+            {
+                "latitude": world.config.latitude + step % 7 * 0.00002,  # about 2 m
+                "longitude": world.config.longitude,
+                "gps_accuracy": 10,
+            },
+        )
+        await clock(1)
+    assert len(lines) <= 2
+    assert world.states.get("binary_sensor.iqhome_anna_da").state == "on"
+
+
+async def test_a_busy_day_is_written_too(clock, world, entry, hass_storage, freezer):
+    """Each new entry used to put off writing, so nothing was written for hours."""
+    runtime = entry.runtime_data
+    await clock(6)
+    writes = set()
+    for number in range(72):  # one hour
+        runtime._log("system", f"Eintrag {number}")
+        freezer.tick(timedelta(seconds=50))
+        async_fire_time_changed(world, dt_util.utcnow())
+        await world.async_block_till_done()
+        last = hass_storage["iqhome.journal"]["data"]["entries"][-1]["id"]
+        writes.add(last)
+        waiting = [item["ts"] for item in runtime.journal.entries if item["id"] > last]
+        assert not waiting or dt_util.utcnow().timestamp() - waiting[0] <= 350
+    assert len(writes) <= 13  # not with every entry either
 
 
 async def test_motion_alone_does_not_push(clock, world, entry, page):

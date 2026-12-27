@@ -10,7 +10,7 @@ globalThis.customElements = { get: () => undefined, define: (tag, cls) => { Pane
 await import("../../custom_components/iqhome/frontend/iqhome-panel.js");
 
 const settings = (yard, away = 500) => ({ rules: { yard_m: yard, away_distance_m: away }, persons: [] });
-const state = (revision, config) => ({ version: "0.4.1", revision, config });
+const state = (revision, config) => ({ version: "0.4.2", revision, config });
 
 function open(answer) {
   const panel = new Panel();
@@ -48,6 +48,16 @@ test("without edits the page follows the other window", () => {
   panel._receive(state(2, settings(150)));
   assert.deepEqual([panel._draft, panel._base], [settings(150), settings(150)]);
   assert.equal(log.drawn, 1);
+});
+
+test("an update only brings what changed, the rest stays", () => {
+  const { panel, log } = open();
+  panel._receive({ house: { state: "nacht" } });
+  assert.deepEqual(panel._state, { ...state(1, settings(100)), house: { state: "nacht" } });
+  assert.equal(log.drawn, 1);
+  panel._receive({ revision: 2, config: settings(150) });
+  assert.deepEqual(panel._draft, settings(150));
+  assert.equal(panel._state.house.state, "nacht");
 });
 
 test("what is typed while saving stays and is saved the next time", async () => {

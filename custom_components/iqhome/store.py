@@ -20,7 +20,8 @@ from .models import Configuration
 _LOGGER = logging.getLogger(__name__)
 
 STATE_DELAY = 5.0
-JOURNAL_DELAY = 60.0
+# The whole file is written each time, so not more often than this.
+JOURNAL_DELAY = 300.0
 # The settings of today and the ones before.
 KEEP_VERSIONS = 6
 
@@ -36,6 +37,34 @@ def _parse(data: Any) -> Configuration | None:
         return None
 
 
+class _Later:
+    """Writes a fixed time after the first change. Later changes go along with it.
+
+    Home Assistant alone starts to wait anew with every change. On a busy day nothing would
+    be written for hours. What is still waiting at the end is written by Home Assistant.
+    """
+
+    def __init__(self, store: Store[dict[str, Any]], delay: float) -> None:
+        self._store = store
+        self._delay = delay
+        self._waiting = False
+
+    def save(self, data: Callable[[], dict[str, Any]]) -> None:
+        if self._waiting:
+            return
+
+        def write() -> dict[str, Any]:
+            self._waiting = False
+            return data()
+
+        self._waiting = True
+        self._store.async_delay_save(write, self._delay)
+
+    async def save_now(self, data: dict[str, Any]) -> None:
+        self._waiting = False
+        await self._store.async_save(data)
+
+
 class IQHomeStore:
     def __init__(self, hass: HomeAssistant) -> None:
         def make(name: str) -> Store[dict[str, Any]]:
@@ -45,6 +74,8 @@ class IQHomeStore:
         self._state = make("state")
         self._journal = make("journal")
         self._versions = make("versions")
+        self._state_later = _Later(self._state, STATE_DELAY)
+        self._journal_later = _Later(self._journal, JOURNAL_DELAY)
         # [{"saved_at", "config"}], the newest first. It is a copy of the settings of today.
         self.versions: list[dict[str, Any]] = []
         # Why the settings had to be taken from that copy.
@@ -114,14 +145,14 @@ class IQHomeStore:
         await self._keep(config)
 
     def save_state(self, data: Callable[[], dict[str, Any]]) -> None:
-        self._state.async_delay_save(data, STATE_DELAY)
+        self._state_later.save(data)
 
     def save_journal(self, data: Callable[[], dict[str, Any]]) -> None:
-        self._journal.async_delay_save(data, JOURNAL_DELAY)
+        self._journal_later.save(data)
 
     async def async_flush(self, state: dict[str, Any], journal: dict[str, Any]) -> None:
-        await self._state.async_save(state)
-        await self._journal.async_save(journal)
+        await self._state_later.save_now(state)
+        await self._journal_later.save_now(journal)
 
     async def async_remove(self) -> None:
         for store in (self._config, self._versions, self._state, self._journal):
