@@ -88,7 +88,7 @@ Alles bleibt in Home Assistant. IQHome fragt keinen Dienst im Internet ab. Namen
 Mit Python 3.14 und Node 24:
 
 ```bash
-python -m pip install ruff pytest-homeassistant-custom-component
+python -m pip install ruff "pytest-homeassistant[bluetooth]"
 constraints=$(python -c "import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / 'package_constraints.txt')")
 python -m pip install -c "$constraints" home-assistant-frontend hassil home-assistant-intents habluetooth
 python -m ruff check .
@@ -96,4 +96,4 @@ python -m pytest -q
 node --test tests/frontend/*.test.mjs
 ```
 
-Ein neuer Stand braucht dieselbe Versionsnummer in `manifest.json`, `const.py` und den Dateien in `frontend/`, ein Test prüft das. Kommt sie auf `main` an, entsteht das Release von selbst.
+Ein neuer Stand braucht dieselbe Versionsnummer in `manifest.json`, `const.py` und den Dateien in `frontend/`, ein Test prüft das. Kommt sie auf `main` an und sind alle Tests grün, entsteht das Release von selbst. Getestet wird mit der ältesten Version von Home Assistant aus `hacs.json` und mit der neuesten.
