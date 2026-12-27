@@ -1,4 +1,4 @@
-/* IQHome 0.2.1 · helpers without a page, all testable with Node */
+/* IQHome 0.2.2 · helpers without a page, all testable with Node */
 
 export const HOUSE = {
   zu_hause: { name: "Zu Hause", icon: "mdi:home-heart" },
@@ -229,6 +229,19 @@ export function clockSeconds(ts) {
 export function shortList(names, limit = 6) {
   if (names.length <= limit + 1) return names.join(", ");
   return `${names.slice(0, limit).join(", ")} und ${names.length - limit} weitere`;
+}
+
+/** Save the settings. Asks before it replaces what another window changed in the same place. */
+export async function callSave(hass, msg) {
+  try {
+    return await hass.callWS(msg);
+  } catch (err) {
+    if (err?.code !== "conflict") throw err;
+    if (!window.confirm(`${err.message} Trotzdem deine Änderungen speichern?`)) {
+      throw new Error("Deine Änderungen sind noch nicht gespeichert.");
+    }
+    return hass.callWS({ ...msg, overwrite: true });
+  }
 }
 
 /** Text from a file or the clipboard → settings. Throws a readable error. */

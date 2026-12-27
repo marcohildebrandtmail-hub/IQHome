@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import copy
 from datetime import timedelta
 
 import pytest
@@ -23,6 +25,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.iqhome.const import DOMAIN, VERSION
+from custom_components.iqhome.models import Configuration
 
 SETTINGS = {
     "persons": [
@@ -54,6 +57,8 @@ SETTINGS = {
         }
     ],
 }
+# The page always sends everything.
+SETTINGS = Configuration.from_dict(SETTINGS).to_dict()
 
 
 def at_home(hass, person: str, home: bool = True) -> None:
@@ -505,13 +510,128 @@ async def test_saving_from_the_page(clock, world, entry, page):
         await page.send_json_auto_id(message)
         return await page.receive_json()
 
-    revision = entry.runtime_data.revision
-    settings = {**SETTINGS, "rules": {"away_minutes": 7}}
-    answer = await send(type="iqhome/config/save", config=settings, revision=revision)
+    def edited(**rules):
+        return {**SETTINGS, "rules": {**SETTINGS["rules"], **rules}}
+
+    # Two windows, opened at the same time.
+    save = {"type": "iqhome/config/save", "base": SETTINGS}
+    answer = await send(**save, config=edited(away_minutes=7))
     assert answer["result"]["config"]["rules"]["away_minutes"] == 7
-    answer = await send(type="iqhome/config/save", config=settings, revision=revision)
-    assert not answer["success"]
-    assert "woanders geändert" in answer["error"]["message"]
+    answer = await send(**save, config=edited(yard_m=150))
+    rules = answer["result"]["config"]["rules"]
+    assert (rules["away_minutes"], rules["yard_m"]) == (7, 150)
+
+    # Both changed the same: the page has to ask.
+    answer = await send(**save, config=edited(away_minutes=9))
+    assert answer["error"]["code"] == "conflict"
+    assert answer["error"]["message"].startswith("Inzwischen woanders geändert: ")
+    assert entry.runtime_data.config.rules.away_minutes == 7
+    answer = await send(**save, config=edited(away_minutes=9), overwrite=True)
+    rules = answer["result"]["config"]["rules"]
+    assert (rules["away_minutes"], rules["yard_m"]) == (9, 150)
+
+    answer = await send(type="iqhome/config/versions")
+    versions = [item["config"]["rules"] for item in answer["result"]["versions"]]
+    assert [(rules["away_minutes"], rules["yard_m"]) for rules in versions[:2]] == [
+        (7, 150),
+        (7, SETTINGS["rules"]["yard_m"]),
+    ]
+
+
+async def test_what_the_page_must_not_save(clock, world, entry, page, hass_storage):
+    async def send(**message):
+        await page.send_json_auto_id({"type": "iqhome/config/save", **message})
+        return (await page.receive_json())["error"]["message"]
+
+    before = copy.deepcopy(hass_storage["iqhome.configuration"]["data"])
+    assert "neu laden" in await send(config=SETTINGS, revision=1)  # the page of 0.2.1
+    assert "Das fehlt" in await send(config={}, base=SETTINGS)
+    persons = [{**SETTINGS["persons"][0], "wifi_entity": "Heimnetz"}, *SETTINGS["persons"][1:]]
+    text = await send(config={**SETTINGS, "persons": persons}, base=SETTINGS)
+    assert text.startswith("Personen, Anna, WLAN-Sensor: „Heimnetz“ ist keine Entität")
+    assert entry.runtime_data.config.to_dict() == SETTINGS
+    assert hass_storage["iqhome.configuration"]["data"] == before
+
+
+async def test_two_saves_at_the_same_moment(clock, world, entry):
+    runtime = entry.runtime_data
+    persons = [{**SETTINGS["persons"][0], "name": "Annika"}, *SETTINGS["persons"][1:]]
+    rules = {**SETTINGS["rules"], "yard_m": 150}
+    await asyncio.gather(
+        runtime.save_config({**SETTINGS, "persons": persons}, SETTINGS),
+        runtime.save_config({**SETTINGS, "rules": rules}, SETTINGS),
+    )
+    assert (runtime.config.persons[0].name, runtime.config.rules.yard_m) == ("Annika", 150)
+
+
+async def restarted(world, entry):
+    assert await world.config_entries.async_unload(entry.entry_id)
+    await world.config_entries.async_setup(entry.entry_id)
+    await world.async_block_till_done()
+    return entry.state
+
+
+async def test_earlier_settings_are_kept(clock, world, entry, hass_storage):
+    runtime = entry.runtime_data
+    for yard in range(101, 111):
+        await runtime.save_config({**SETTINGS, "rules": {**SETTINGS["rules"], "yard_m": yard}})
+    kept = hass_storage["iqhome.versions"]["data"]["versions"]
+    assert [item["config"]["rules"]["yard_m"] for item in kept] == [110, 109, 108, 107, 106, 105]
+    # Saving the same again, or going back, does not push the others out.
+    await runtime.save_config(kept[2]["config"])
+    kept = hass_storage["iqhome.versions"]["data"]["versions"]
+    assert [item["config"]["rules"]["yard_m"] for item in kept] == [108, 110, 109, 107, 106, 105]
+    assert await restarted(world, entry) is ConfigEntryState.LOADED
+    assert entry.runtime_data.store.versions == kept
+
+
+@pytest.mark.parametrize("damaged", [None, [], {"persons": 5}])
+async def test_damaged_settings_come_from_the_copy(clock, world, entry, hass_storage, damaged):
+    # Home Assistant itself gives nothing at all when a file is not JSON.
+    if damaged is None:
+        del hass_storage["iqhome.configuration"]
+    else:
+        hass_storage["iqhome.configuration"]["data"] = damaged
+    assert await restarted(world, entry) is ConfigEntryState.LOADED
+    assert entry.runtime_data.config.to_dict() == SETTINGS
+    assert hass_storage["iqhome.configuration"]["data"] == SETTINGS
+    assert world.states.get("binary_sensor.iqhome_anna_da").state == "on"
+    assert any("Sicherung" in entry["text"] for entry in entry.runtime_data.journal.entries)
+
+
+async def test_lost_settings_do_not_start_empty(clock, world, entry, hass_storage):
+    assert await world.config_entries.async_unload(entry.entry_id)
+    remembered = copy.deepcopy(hass_storage["iqhome.state"]["data"])
+    assert remembered["memory"]["persons"]
+    del hass_storage["iqhome.configuration"], hass_storage["iqhome.versions"]
+    await world.config_entries.async_setup(entry.entry_id)
+    await world.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert "nicht lesbar" in entry.reason
+    # Nothing was replaced: with a backup of the file everything is back.
+    assert "iqhome.configuration" not in hass_storage
+    assert hass_storage["iqhome.state"]["data"] == remembered
+    # The other way out: remove IQHome and begin anew.
+    await world.config_entries.async_remove(entry.entry_id)
+    assert not [key for key in hass_storage if key.startswith("iqhome")]
+
+
+async def test_a_damaged_copy_costs_only_the_copy(clock, world, entry, hass_storage):
+    hass_storage["iqhome.versions"]["data"] = {"versions": [1, {"config": 5}]}
+    assert await restarted(world, entry) is ConfigEntryState.LOADED
+    assert entry.runtime_data.config.to_dict() == SETTINGS
+    # The settings of today are the first copy, also right after the update from 0.2.1.
+    kept = hass_storage["iqhome.versions"]["data"]["versions"]
+    assert [item["config"] for item in kept] == [SETTINGS]
+
+
+async def test_restart_before_anything_was_set(world, hass_storage):
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(world)
+    assert await world.config_entries.async_setup(entry.entry_id)
+    await world.async_block_till_done()
+    assert await restarted(world, entry) is ConfigEntryState.LOADED
+    assert entry.runtime_data.config.persons == []
 
 
 async def test_buttons_and_log_of_the_page(clock, world, entry, page):
@@ -546,8 +666,15 @@ async def test_buttons_and_log_of_the_page(clock, world, entry, page):
 async def test_page_is_for_admins_only(clock, world, entry, hass_ws_client, hass_admin_user):
     hass_admin_user.groups = []
     client = await hass_ws_client(world)
-    await client.send_json_auto_id({"type": "iqhome/subscribe"})
-    assert (await client.receive_json())["error"]["code"] == "unauthorized"
+    for message in (
+        {"type": "iqhome/subscribe"},
+        {"type": "iqhome/config/save", "config": SETTINGS, "base": SETTINGS},
+        {"type": "iqhome/config/versions"},
+        {"type": "iqhome/button", "button": "good_night"},
+        {"type": "iqhome/log"},
+    ):
+        await client.send_json_auto_id(message)
+        assert (await client.receive_json())["error"]["code"] == "unauthorized"
 
 
 # -------------------------------------------------------------------- phones

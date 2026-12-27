@@ -1,4 +1,4 @@
-/* IQHome 0.2.1 · building blocks for Geräte and Regeln.
+/* IQHome 0.2.2 · building blocks for Geräte and Regeln.
  *
  * Every field knows its place in the draft (data-path="rules.away_minutes"). One set of
  * listeners serves all of them. Typing changes only the draft, adding and removing draws
@@ -6,7 +6,7 @@
 import {
   TESTS, escapeHtml, getPath, icon, nameOf, newCar, newId, newPerson, options, removePath,
   searchEntities, setPath, stateText,
-} from "./iqhome-utils.js?v=0.2.1";
+} from "./iqhome-utils.js?v=0.2.2";
 
 export function field(label, path, value, { type = "text", hint = "", attrs = "" } = {}) {
   return `<label class="field">${escapeHtml(label)}

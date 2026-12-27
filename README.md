@@ -64,6 +64,8 @@ Vor 5 Uhr zählt Aufstehen nur als kurzer Gang. Alle Zeiten und Entfernungen sin
 - **Vergleich:** wer etwas zuerst gemerkt hat, IQHome oder die bisherige Automatik. Getrennt für das Haus, den Besuch und jede Person, auf die Sekunde genau.
 - **Protokoll:** was in den letzten 35 Tagen war, nach Themen gefiltert: Haus, Personen, Besuch, Nacht und Kinder, Urlaub, Türen und Alarm, Geräte. Bei jedem Wechsel steht, was IQHome getan hätte und was eure Automatisierungen wirklich geschaltet haben.
 
+Zwei offene Fenster stören sich nicht: Gespeichert wird nur, was in diesem Fenster geändert wurde. Wurde dieselbe Einstellung inzwischen woanders geändert, fragt IQHome nach. Die letzten fünf Fassungen bleiben erhalten und lassen sich unter **Regeln → Einstellungen sichern und einlesen** zurückholen. Ist die Datei mit den Einstellungen beschädigt, nimmt IQHome beim Start diese Sicherung.
+
 Eine Datei mit `"partial": true` ergänzt beim Einlesen nur, was in ihr steht, und lässt den Rest, wie er ist.
 
 ## Entitäten und Aktionen

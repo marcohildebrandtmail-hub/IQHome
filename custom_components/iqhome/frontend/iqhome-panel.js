@@ -1,16 +1,16 @@
-/* IQHome 0.2.1 · sidebar page, plain ES modules, no build step */
-import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.2.1";
-import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.2.1";
-import { bindForm } from "./iqhome-form.js?v=0.2.1";
+/* IQHome 0.2.2 · sidebar page, plain ES modules, no build step */
+import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.2.2";
+import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.2.2";
+import { bindForm } from "./iqhome-form.js?v=0.2.2";
 import {
   HISTORY_CSS, bindCompare, bindLog, refreshLog, renderCompare, renderLog,
-} from "./iqhome-history.js?v=0.2.1";
-import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.2.1";
-import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.2.1";
-import { clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.2.1";
+} from "./iqhome-history.js?v=0.2.2";
+import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.2.2";
+import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.2.2";
+import { callSave, clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.2.2";
 
-const FRONTEND_VERSION = "0.2.1";
-const PANEL_TAG = "iqhome-panel-0-2-1";
+const FRONTEND_VERSION = "0.2.2";
+const PANEL_TAG = "iqhome-panel-0-2-2";
 
 const TABS = {
   start: { name: "Start", icon: "mdi:home-heart", render: renderStart, bind: bindStart },
@@ -29,10 +29,12 @@ class IQHomePanel extends HTMLElement {
     this._tab = "start";
     // Settings being edited. Geräte and Regeln share them until they are saved.
     this._draft = null;
+    this._base = null; // how they looked when editing began
     this._dirty = false;
     this._saving = false;
     this._open = new Set(); // opened boxes
     this._queries = {}; // text in the search fields
+    this._versions = null; // earlier settings, once somebody asked for them
   }
 
   set hass(hass) {
@@ -67,7 +69,8 @@ class IQHomePanel extends HTMLElement {
   _receive(state) {
     const before = this._state;
     this._state = state;
-    if (!this._dirty) this._draft = clone(state.config);
+    if (before?.revision !== state.revision) this._versions = null;
+    if (!this._dirty) this._reset();
     if (!before) {
       this._render();
     } else if (TABS[this._tab].form) {
@@ -77,6 +80,13 @@ class IQHomePanel extends HTMLElement {
     } else if (!["vacation-until", "guest-until"].includes(this.shadowRoot.activeElement?.id)) {
       this._render();
     }
+  }
+
+  /** Start from the saved settings again. */
+  _reset() {
+    this._dirty = false;
+    this._draft = clone(this._state.config);
+    this._base = clone(this._state.config);
   }
 
   /** The draft was edited. `redraw`: something was added or removed. */
@@ -90,15 +100,21 @@ class IQHomePanel extends HTMLElement {
   async _save() {
     this._saving = true;
     this._renderSaveBar();
+    const sent = clone(this._draft);
     try {
-      const state = await this._hass.callWS({
-        type: "iqhome/config/save", config: this._draft, revision: this._state.revision,
+      this._state = await callSave(this._hass, {
+        type: "iqhome/config/save", config: sent, base: this._base,
       });
-      this._dirty = false;
-      this._state = state;
-      this._draft = clone(state.config);
       this._saving = false;
-      this._render();
+      this._versions = null;
+      if (JSON.stringify(sent) === JSON.stringify(this._draft)) {
+        this._reset();
+        this._render();
+      } else {
+        // Somebody went on typing meanwhile. That stays and waits for the next save.
+        this._base = sent;
+        this._renderSaveBar();
+      }
       this._toast("Gespeichert");
     } catch (err) {
       this._saving = false;
@@ -209,8 +225,7 @@ class IQHomePanel extends HTMLElement {
       <button class="btn" id="btn-discard" ${this._saving ? "disabled" : ""}>Verwerfen</button>
       <button class="btn btn-primary" id="btn-save" ${this._saving ? "disabled" : ""}>Speichern</button></div>`;
     bar.querySelector("#btn-discard").addEventListener("click", () => {
-      this._dirty = false;
-      this._draft = clone(this._state.config);
+      this._reset();
       this._render();
     });
     bar.querySelector("#btn-save").addEventListener("click", () => this._save());

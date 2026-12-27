@@ -6,6 +6,7 @@ call a service: a test makes sure of that.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
@@ -43,6 +44,7 @@ from .devices import Bundle, DeviceWatch
 from .models import Configuration, Person
 from .phones import LABELS, app_phones, find_sources, network_devices, paired_devices
 from .presence import PersonSignals, evidence
+from .settings import ConflictError, check, combine
 from .signals import Network, Sources, any_sign, build_signals, read_old_state
 from .store import IQHomeStore
 
@@ -65,6 +67,7 @@ class IQHomeRuntime:
         self.ready = False
         self.stopped = False
         self.revision = 0
+        self._saving = asyncio.Lock()
         # What the existing automations think: topic → state.
         self.old_states: dict[str, str] = {}
         self.sources: dict[str, Sources] = {}
@@ -110,6 +113,8 @@ class IQHomeRuntime:
             self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._before_stop),
         ]
         self._log("system", "IQHome liest mit", f"Version {VERSION}")
+        if self.store.restored:
+            self._log("system", "Einstellungen aus der Sicherung geladen", self.store.restored)
         self.evaluate()
         self.publish()
 
@@ -395,13 +400,21 @@ class IQHomeRuntime:
         self.store.save_journal(self._journal_data)
 
     # ------------------------------------------------------------ user actions
-    async def save_config(self, data: dict[str, Any], revision: int | None = None) -> None:
-        if revision is not None and revision != self.revision:
-            raise ValueError(
-                "Die Einstellungen wurden inzwischen woanders geändert. Bitte neu laden."
-            )
-        config = Configuration.from_dict(data)
-        await self.store.async_save_config(config)
+    async def save_config(
+        self, data: dict[str, Any], base: dict[str, Any] | None = None, overwrite: bool = False
+    ) -> None:
+        """`base` are the settings `data` was made from: only the difference is saved."""
+        async with self._saving:
+            if base is not None:
+                data, conflicts = combine(base, data, self.config.to_dict())
+                if conflicts and not overwrite:
+                    raise ConflictError(f"Inzwischen woanders geändert: {'; '.join(conflicts)}.")
+            check(data)
+            config = Configuration.from_dict(data)
+            await self.store.async_save_config(config)
+            self._use(config)
+
+    def _use(self, config: Configuration) -> None:
         self.config = config
         self.revision += 1
         self.engine.set_config(config)
