@@ -285,38 +285,21 @@ def test_way_back_is_reported_once(house):
     assert house.state == HOME
 
 
-def test_planned_vacation_starts_when_everybody_left(house):
-    house.engine.set_vacation(True, "2026-01-14", house.now)
-    house.run(30)
-    assert house.state == HOME
-    house.everybody(False, 12)
-    house.run(3)
-    assert house.state == VACATION
-    house.until("12:00")  # 11th
-    house.until("12:00")  # 12th
-    house.until("12:00")  # 13th
-    house.until("04:59")
-    assert house.state == VACATION
-    house.until("05:00")  # 14th, day of return
-    assert house.state == AWAY
-    assert not house.engine.memory.vacation_manual
-
-
 def test_vacation_ended_by_hand_does_not_restart_the_same_night(house):
     house.everybody(False, 180)
     house.until("23:00")
-    house.engine.set_vacation(False, "", house.now)
+    house.engine.end_vacation(house.now)
     house.run(120)
     assert house.state == AWAY
     house.until("22:00")
     assert house.state == VACATION
 
 
-def test_return_date_in_the_past_is_refused(house):
-    with pytest.raises(ValueError):
-        house.engine.set_vacation(True, "2026-01-01", house.now)
-    with pytest.raises(ValueError):
-        house.engine.set_vacation(True, "morgen", house.now)
+def test_shopping_in_the_evening_is_no_vacation(house):
+    house.everybody(False, 12)
+    house.until("23:30")
+    assert house.state == AWAY
+    assert house.engine.end_vacation(house.now) == []
 
 
 # --------------------------------------------------------------------- memory

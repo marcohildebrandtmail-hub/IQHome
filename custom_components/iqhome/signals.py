@@ -9,13 +9,15 @@ from typing import Any
 
 from .const import AWAY, HOME, NIGHT, VACATION
 from .engine import Signals
-from .models import Configuration, Person, Sign
+from .models import Configuration, Person, Sign, as_number
 from .plan import NOT_READABLE, OPEN_STATES, is_on
 from .presence import NAME, NONE, OTHER, ROUTER, SOME_CAR, PersonSignals, is_far
 
 GetState = Callable[[str], Any]  # hass.states.get
 
 _METERS = {"m": 1.0, "km": 1000.0, "mi": 1609.344, "ft": 0.3048, "yd": 0.9144}
+# Nobody on earth can be further away.
+_HALF_WAY_ROUND_M = 20_100_000
 _NOT_CONNECTED = ("<not connected>", "not connected")
 # Phones report an empty dummy address without permission.
 _DUMMY_ROUTERS = ("02:00:00:00:00:00", "00:00:00:00:00:00")
@@ -89,21 +91,23 @@ def _knows_zones(state: Any, get: GetState) -> bool:
     return source.attributes.get("source_type") == "gps"
 
 
+def _distance(state: Any, home: tuple[float, float]) -> float | None:
+    """From here to our home in meters, None without usable coordinates."""
+    at = [as_number(state.attributes.get(key)) for key in ("latitude", "longitude")]
+    if None in at or abs(at[0]) > 90 or abs(at[1]) > 180:
+        return None
+    return meters_between(*at, *home)
+
+
 def _zone_distance(
     name: str, home: tuple[float, float], zones: Iterable[Any]
 ) -> tuple[float, float] | None:
     """(distance, radius) of the zone with this name, 0 for one in our own garden."""
     known = {}
     for zone in zones:
-        try:
-            at = float(zone.attributes["latitude"]), float(zone.attributes["longitude"])
-            known[zone.entity_id] = (
-                _name(zone, zone.entity_id),
-                meters_between(*at, *home),
-                float(zone.attributes["radius"]),
-            )
-        except (KeyError, TypeError, ValueError):
-            continue
+        distance, radius = _distance(zone, home), as_number(zone.attributes.get("radius"))
+        if distance is not None and radius is not None:
+            known[zone.entity_id] = _name(zone, zone.entity_id), distance, radius
     garden = known["zone.home"][2] if "zone.home" in known else 0.0
     for called, distance, radius in known.values():
         if called == name:
@@ -115,7 +119,8 @@ def _read_zone(
     signals: PersonSignals, state: Any, home: tuple[float, float], zones: Iterable[Any]
 ) -> None:
     """The phone keeps its coordinates to itself and only names the zone it is in."""
-    if "zone.home" in (state.attributes.get("in_zones") or ()):
+    inside = state.attributes.get("in_zones")
+    if isinstance(inside, list | tuple | set) and "zone.home" in inside:
         signals.distance_m = 0.0
         return
     signals.outside = True
@@ -144,24 +149,19 @@ def read_position(
     signals.position_at = _changed_at(state, "last_reported", "last_updated")
     attributes = state.attributes
     if attributes.get("latitude") is not None and attributes.get("longitude") is not None:
-        try:
-            signals.distance_m = meters_between(
-                float(attributes["latitude"]), float(attributes["longitude"]), *home
-            )
-            signals.accuracy_m = max(0.0, float(attributes.get("gps_accuracy") or 0))
-            signals.exact = True
-        except (TypeError, ValueError):
-            pass
+        signals.distance_m = _distance(state, home)
+        accuracy = as_number(attributes.get("gps_accuracy") or 0)
+        if signals.distance_m is not None and accuracy is not None:
+            signals.accuracy_m, signals.exact = max(0.0, accuracy), True
         return signals
     if state.state == "home":
         signals.distance_m = 0.0
         return signals
     factor = _METERS.get(str(attributes.get("unit_of_measurement", "")))
     if factor is not None:
-        try:
-            signals.distance_m = max(0.0, float(state.state) * factor)
-        except ValueError:
-            pass
+        distance = as_number(state.state)
+        if distance is not None and distance * factor <= _HALF_WAY_ROUND_M:
+            signals.distance_m = max(0.0, distance * factor)
     elif _knows_zones(state, get):
         _read_zone(signals, state, home, zones)
     return signals
@@ -201,7 +201,7 @@ def read_car(phone: Phone, cars: list[Any], get: GetState) -> str | None:
     if _readable(bluetooth):
         known = ""
         connected = bluetooth.attributes.get("connected_paired_devices") or []
-        if isinstance(connected, str):
+        if not isinstance(connected, list | tuple | set):
             connected = [connected]
         text = " ".join(map(str, connected)).casefold()
         # Two cars of one brand may have almost the same name: the longest one fits best.
@@ -295,39 +295,49 @@ def _name(state: Any, entity_id: str) -> str:
     return getattr(state, "name", None) or entity_id
 
 
+def _value(sign: Sign, state: Any) -> Any:
+    """What the sign looks at, None if the entity does not have it."""
+    if not sign.attribute:
+        return state.state
+    if sign.attribute == "brightness_pct":
+        raw = as_number(state.attributes.get("brightness"))
+        return None if raw is None else round(raw * 100 / 255, 1)
+    return state.attributes.get(sign.attribute)
+
+
 def test_sign(sign: Sign, state: Any) -> bool | None:
-    """True or false, None while the entity cannot be read."""
+    """True or false, None while it cannot be read."""
     if not _readable(state):
         return None
-    if sign.attribute == "brightness_pct":
-        raw = state.attributes.get("brightness")
-        value = None if raw is None else round(float(raw) * 100 / 255, 1)
-    elif sign.attribute:
-        value = state.attributes.get(sign.attribute)
-    else:
-        value = state.state
     if sign.test in ("on", "off"):
         if sign.entity_id.split(".")[0] in ("person", "device_tracker"):
             on = state.state == "home"
         else:
             on = is_on(state.state)
         return on if sign.test == "on" else not on
+    if (value := _value(sign, state)) is None:
+        # A lamp that is off has no brightness, a player that is off has no source.
+        return None if is_on(state.state) else False
     if sign.test in ("is", "is_not"):
         wanted = [item.strip().casefold() for item in sign.value.split(",")]
-        hit = value is not None and str(value).casefold() in wanted
+        hit = str(value).casefold() in wanted
         return hit if sign.test == "is" else not hit
     if sign.test == "contains":
         text = sign.value.strip().casefold()
-        return bool(text) and text in str(value if value is not None else "").casefold()
-    try:
-        number, limit = float(value), float(sign.value.replace(",", "."))
-    except (TypeError, ValueError):
-        return False
+        return bool(text) and text in str(value).casefold()
+    number, limit = as_number(value), as_number(sign.value.replace(",", "."))
+    if number is None or limit is None:
+        return None
     return number > limit if sign.test == "above" else number < limit
 
 
 # pytest collects functions called test_*, also imported ones.
 test_sign.__test__ = False
+
+
+def unusable(sign: Sign, state: Any) -> bool:
+    """The entity reports something, but not what this sign needs."""
+    return _readable(state) and test_sign(sign, state) is None
 
 
 def any_sign(signs: list[Sign], get: GetState) -> bool | None:

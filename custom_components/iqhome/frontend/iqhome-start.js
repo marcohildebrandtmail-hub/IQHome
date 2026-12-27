@@ -1,8 +1,8 @@
-/* IQHome 0.2.2 · Start: how the house is right now, and why */
+/* IQHome 0.3.0 · Start: how the house is right now, and why */
 import {
-  HOUSE, PLACES, clock, companionState, dateText, dayLabel, escapeHtml, icon, joinNames, nameOf,
+  HOUSE, PLACES, clock, companionState, dayLabel, escapeHtml, icon, joinNames, nameOf,
   shortList, sinceText,
-} from "./iqhome-utils.js?v=0.2.2";
+} from "./iqhome-utils.js?v=0.3.0";
 
 function bannerHtml(st) {
   const house = HOUSE[st.house.state] || HOUSE.zu_hause;
@@ -124,7 +124,7 @@ function guestHtml(panel) {
     </div>
     ${ask ? notice("mdi:help-circle-outline", `Ihr seid gerade alle weg. Kommt wirklich Besuch ins Haus?
       <div class="btn-row"><button class="btn btn-sm" data-guest="on">Ja, Besuch kommt</button><button class="btn btn-sm btn-primary" data-guest="no">Nein</button></div>`, "warn") : ""}
-    ${guest.manual ? `<div class="vacation-form indent"><label class="field">Endet von selbst: ${escapeHtml(`${dayLabel(guest.until)}, ${clock(guest.until)} Uhr`)}. Länger bis:
+    ${guest.manual ? `<div class="date-form indent"><label class="field">Endet von selbst: ${escapeHtml(`${dayLabel(guest.until)}, ${clock(guest.until)} Uhr`)}. Länger bis:
         <input type="date" id="guest-until" min="${isoDay(0)}" value=""></label></div>` : ""}
     ${known.length ? `<div class="known">${known.map((person) => personHtml(panel, person)).join("")}</div>` : ""}
     ${others.length ? `<p class="meta indent known-away">Bekannt, aber nicht da: ${escapeHtml(joinNames(others))}</p>` : ""}`;
@@ -132,21 +132,15 @@ function guestHtml(panel) {
 
 function extrasHtml(panel) {
   const st = panel._state;
-  const { vacation } = st;
   const running = st.house.state === "urlaub";
   return `<section class="section"><h2>Besuch und Urlaub</h2>${guestHtml(panel)}
     <div class="vacation">
       ${icon("mdi:palm-tree")}
-      <div><strong>${running ? "Urlaub läuft" : vacation.planned ? "Urlaub eingetragen" : "Urlaub"}</strong>
-        <div class="meta">${vacation.planned
-          ? `${running ? "" : "Beginnt, sobald alle weg sind. "}${vacation.until ? `Rückkehr am ${dateText(vacation.until)}` : "Endet, wenn der Erste heimkommt"}`
-          : running
-            ? "Von allein erkannt. Endet, wenn der Erste heimkommt."
-            : `Beginnt von allein, wenn um ${escapeHtml(st.config.rules.vacation_time)} Uhr alle über ${Number(st.config.rules.vacation_km)} km weg sind.`}</div>
-        ${vacation.planned || running
-          ? `<div class="btn-row"><button class="btn btn-sm" data-vacation="off">${running ? "Urlaub beenden" : "Doch kein Urlaub"}</button></div>`
-          : `<div class="vacation-form"><label class="field">Rückkehr am (freiwillig)<input type="date" id="vacation-until" min="${isoDay(1)}" value="${escapeHtml(panel._until || "")}"></label>
-             <button class="btn" data-vacation="on" ${st.ready ? "" : "disabled"}>Eintragen</button></div>`}
+      <div><strong>${running ? "Urlaub läuft" : "Urlaub"}</strong>
+        <div class="meta">${running
+          ? "Von allein erkannt. Endet, wenn der Erste heimkommt."
+          : `Beginnt von allein, wenn um ${escapeHtml(st.config.rules.vacation_time)} Uhr alle über ${Number(st.config.rules.vacation_km)} km weg sind.`}</div>
+        ${running ? '<div class="btn-row"><button class="btn btn-sm" id="end-vacation">Urlaub beenden</button></div>' : ""}
       </div>
     </div></section>`;
 }
@@ -239,15 +233,7 @@ export function bindStart(panel, root) {
   root.querySelector("#guest-until")?.addEventListener("change", (event) => {
     if (event.target.value) panel._press({ button: "guest", on: true, until: event.target.value });
   });
-  root.querySelector("[data-vacation]")?.addEventListener("click", (event) => {
-    const on = event.currentTarget.dataset.vacation === "on";
-    panel._press({ button: "vacation", on, until: on ? panel._until || "" : "" });
-    panel._until = "";
-  });
-  // Remembered in the panel: a live update draws the field again.
-  root.querySelector("#vacation-until")?.addEventListener("input", (event) => {
-    panel._until = event.target.value;
-  });
+  root.querySelector("#end-vacation")?.addEventListener("click", () => panel._press({ button: "end_vacation" }));
   root.querySelectorAll("[data-path]").forEach((el) =>
     el.addEventListener("click", () => panel._navigate(el.dataset.path)));
 }
@@ -293,8 +279,8 @@ export const START_CSS = `
 .vacation { display: flex; gap: 10px; margin-top: 14px; padding-top: 16px; border-top: 1px solid var(--iq-line); }
 .vacation > ha-icon { color: var(--iq-link); }
 .vacation > div { flex: 1; min-width: 0; }
-.vacation-form { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; }
-.vacation-form .field { flex: 1; }
+.date-form { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.date-form .field { flex: 1; }
 .companion { display: flex; align-items: center; gap: 12px; text-align: left; text-decoration: none; color: inherit; width: 100%; }
 .companion:hover { border-color: var(--iq-link); }
 .companion .meta { display: block; }

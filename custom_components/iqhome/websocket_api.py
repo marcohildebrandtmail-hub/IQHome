@@ -105,7 +105,7 @@ def ws_versions(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
     {
         vol.Required("type"): "iqhome/button",
         vol.Required("button"): vol.In(
-            ("good_night", "good_morning", "guest", "vacation", "person")
+            ("good_night", "good_morning", "guest", "end_vacation", "person")
         ),
         vol.Optional("on", default=True): bool,
         vol.Optional("person", default=""): str,
@@ -127,7 +127,7 @@ async def ws_button(hass: HomeAssistant, connection: Connection, msg: dict) -> N
     elif button == "person":
         runtime.correct_person(msg["person"], msg["on"])
     else:
-        runtime.set_vacation(msg["on"], msg["until"])
+        runtime.end_vacation()
     connection.send_result(msg["id"], runtime.snapshot())
 
 
