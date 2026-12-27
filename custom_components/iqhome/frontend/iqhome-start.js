@@ -1,8 +1,8 @@
-/* IQHome 0.2.0 · Start: how the house is right now, and why */
+/* IQHome 0.2.1 · Start: how the house is right now, and why */
 import {
   HOUSE, PLACES, clock, companionState, dateText, dayLabel, escapeHtml, icon, joinNames, nameOf,
   shortList, sinceText,
-} from "./iqhome-utils.js?v=0.2.0";
+} from "./iqhome-utils.js?v=0.2.1";
 
 function bannerHtml(st) {
   const house = HOUSE[st.house.state] || HOUSE.zu_hause;

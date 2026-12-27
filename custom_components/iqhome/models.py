@@ -251,6 +251,8 @@ class Rules:
     away_minutes: float = 2.0
     # Phones without the app: this long without the network means gone.
     network_minutes: float = 10.0
+    # The WLAN is gone and the phone tells no new position: after this long it means gone, too.
+    silent_hours: float = 12.0
     # Everybody is gone, but somebody still moved inside: wait for this much silence.
     still_minutes: float = 30.0
     # „Besuch“ switched on by hand ends at this time the next morning.
@@ -270,6 +272,7 @@ class Rules:
             away_distance_m=away_distance,
             away_minutes=_number(data.get("away_minutes"), d.away_minutes, 0, 120),
             network_minutes=_number(data.get("network_minutes"), d.network_minutes, 1, 240),
+            silent_hours=_number(data.get("silent_hours"), d.silent_hours, 1, 72),
             still_minutes=_number(data.get("still_minutes"), d.still_minutes, 5, 240),
             guest_ends=_time(data.get("guest_ends"), d.guest_ends),
             night_from=_time(data.get("night_from"), d.night_from),

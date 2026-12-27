@@ -75,6 +75,73 @@ def test_distance_needs_a_unit():
     assert distance("weit", unit_of_measurement="km") is None
 
 
+def zone(entity_id: str, name: str, meters: float, radius: float) -> SimpleNamespace:
+    return SimpleNamespace(
+        entity_id=entity_id,
+        name=name,
+        state="0",
+        attributes={
+            "latitude": HOME[0] + meters / 111195, "longitude": HOME[1], "radius": radius
+        },
+    )
+
+
+ZONES = [
+    zone("zone.home", "Zuhause", 0, 100),
+    zone("zone.garten", "Garten", 60, 20),
+    zone("zone.schule", "Schule", 400, 100),
+    zone("zone.arbeit", "Arbeit", 6000, 150),
+    zone("zone.stadt", "Stadt", 2000, 5000),
+    SimpleNamespace(entity_id="zone.kaputt", name="Kaputt", state="0", attributes={}),
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "more", "meters", "outside", "name"),
+    [
+        ("not_home", {}, None, True, ""),
+        ("not_home", {"in_zones": []}, None, True, ""),
+        ("Unterwegs", {}, None, True, "Unterwegs"),  # nobody knows where that is
+        ("Kaputt", {}, None, True, "Kaputt"),
+        ("Arbeit", {}, 6000, False, "Arbeit"),
+        ("Schule", {}, 400, False, "Schule"),
+        ("Stadt", {}, None, True, "Stadt"),  # around everything, the distance says nothing
+        ("Garten", {}, 0, False, ""),
+        ("Arbeit", {"in_zones": ["zone.arbeit", "zone.home"]}, 0, False, ""),
+        ("home", {}, 0, False, ""),
+        ("unknown", {}, None, False, ""),
+    ],
+)
+def test_a_phone_that_only_names_its_zone(value, more, meters, outside, name):
+    phone = state(value, source_type="gps", **more)
+    read = read_position(phone, HOME, zones=ZONES)
+    assert read.distance_m == (None if meters is None else pytest.approx(meters, abs=1))
+    assert (read.outside, read.zone, read.exact) == (outside, name, False)
+
+
+def test_not_home_of_a_router_is_only_a_lost_wifi():
+    states = {
+        "device_tracker.router": state("not_home", source_type="router"),
+        "device_tracker.app": state("not_home", source_type="gps"),
+    }
+    assert not read_position(states["device_tracker.router"], HOME, states.get).outside
+    assert not read_position(state("not_home"), HOME, states.get).outside
+    for tracker, outside in (("router", False), ("app", True), ("weg", False)):
+        person = state("not_home", source=f"device_tracker.{tracker}")
+        assert read_position(person, HOME, states.get).outside is outside
+
+
+def test_only_the_zone_is_enough_to_believe_the_first_phone():
+    states = {
+        "device_tracker.eins": state("not_home", source_type="gps"),
+        "device_tracker.zwei": state("home", source_type="gps"),
+    }
+    phones = [Phone(location="device_tracker.eins"), Phone(location="device_tracker.zwei")]
+    person = Person(id="anna", name="Anna")
+    read = read_person(person, Sources(phones), NOTHING, states.get, HOME, KNOWN, 0.0, ZONES)
+    assert read.outside
+
+
 def test_position_from_coordinates():
     read = read_position(state("home", latitude=52.01, longitude=9.0, gps_accuracy=20), HOME)
     assert read.distance_m == pytest.approx(1112, abs=2)

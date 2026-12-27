@@ -109,6 +109,18 @@ class House:
         if step:
             self.step()
 
+    def zone(self, person_id: str, network: str | None, name: str = "", home: bool = False) -> None:
+        """The phone keeps its coordinates to itself and only names its zone."""
+        self.signals.persons[person_id] = PersonSignals(
+            network=network,
+            distance_m=0.0 if home else None,
+            outside=not home,
+            zone=name,
+            position_at=self.now.timestamp(),
+            has_position=True,
+        )
+        self.step()
+
     def change(self, person_id: str, **changes) -> None:
         """Only this changes, the position stays the old one."""
         self.now += timedelta(seconds=1)

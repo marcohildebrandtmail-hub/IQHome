@@ -406,7 +406,9 @@ class Engine:
 
     @staticmethod
     def _signature(signals: PersonSignals) -> str:
-        far = signals.distance_m is not None and signals.distance_m > CLOSE_ENOUGH_M
+        far = signals.outside or (
+            signals.distance_m is not None and signals.distance_m > CLOSE_ENOUGH_M
+        )
         return f"{signals.network}|{signals.lan}|{far}|{bool(signals.car)}|{bool(signals.here)}"
 
     def _still_fixed(self, mem: PersonMemory, signals: PersonSignals, place: str | None) -> bool:

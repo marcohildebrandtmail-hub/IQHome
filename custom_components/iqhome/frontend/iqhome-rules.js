@@ -1,8 +1,8 @@
-/* IQHome 0.2.0 · Regeln: who lives here, and which signs mean what */
+/* IQHome 0.2.1 · Regeln: who lives here, and which signs mean what */
 import {
   box, chooseFrom, entityList, field, members, more, oneEntity, signList,
-} from "./iqhome-form.js?v=0.2.0";
-import { completeSettings, escapeHtml, icon, parseSettings } from "./iqhome-utils.js?v=0.2.0";
+} from "./iqhome-form.js?v=0.2.1";
+import { completeSettings, escapeHtml, icon, parseSettings } from "./iqhome-utils.js?v=0.2.1";
 
 const MOTION = ["binary_sensor"];
 const number = (min, step = 1) => ({ type: "number", attrs: `min="${min}" step="${step}" inputmode="decimal"` });
@@ -127,6 +127,7 @@ function sections(panel) {
         ${field("„Weg“ ab (m)", "rules.away_distance_m", rules.away_distance_m, { ...number(50, 10), hint: "Dazwischen heißt es „in der Nähe“ und zählt noch als da." })}
         ${field("und so weit weg seit (Min.)", "rules.away_minutes", rules.away_minutes, { ...number(0), hint: "Überbrückt springende Ortung. Im Auto wartet IQHome nicht." })}
         ${field("Handy ohne App: weg nach (Min.)", "rules.network_minutes", rules.network_minutes, { ...number(1), hint: "So lange nicht mehr im WLAN." })}
+        ${field("Handy meldet nichts mehr: weg nach (Std.)", "rules.silent_hours", rules.silent_hours, { ...number(1), hint: "So lange weder WLAN noch neuer Standort. In einem fremden WLAN reichen 2 Stunden." })}
         ${field("Noch jemand im Haus: Ruhe nach (Min.)", "rules.still_minutes", rules.still_minutes, { ...number(5), hint: "Alle sind weg, aber drinnen bewegt sich noch jemand." })}
       </div>`,
     }],

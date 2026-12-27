@@ -27,12 +27,15 @@ Ein einzelnes Zeichen reicht nie. IQHome wägt für jede Person alles ab, was es
 | WLAN weg und das Handy ist mit dem Auto verbunden | **weg**, nach 30 Sekunden, ohne auf die Ortung zu warten |
 | Zwei Handys verlieren das WLAN im selben Moment, eines sitzt im Auto | beide **weg** |
 | Länger als 2 Minuten über 500 m entfernt | **weg** |
+| Das Handy meldet keine Koordinaten, aber „nicht zu Hause“ oder eine entfernte Zone | **weg**, nach 2 Minuten. In eurem WLAN zählt das WLAN mehr |
+| WLAN weg, und 12 Stunden lang kommt kein neuer Standort | **weg**. In einem anderen WLAN schon nach 2 Stunden. Nach der halben Zeit steht „Unsicher“ dabei |
 | WLAN mit eurem Namen, aber laut Ortung weit entfernt | ein Hotspot, zählt nicht |
 | Wieder in der Nähe | gleich da. **Da** erst mit WLAN, Tür, Kamera oder wenn die Person bleibt |
 
 Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür und dagegen sprechen. Stimmt es nicht, genügt ein Knopf. Er gilt, bis die Zeichen etwas Neues sagen.
 
 - **Handy mit der Home-Assistant-App:** Du wählst nur das Handy, IQHome sucht sich die Sensoren selbst. Fehlt ein nützlicher, sagt die Startseite, welchen du in der App einschalten kannst.
+- **Handy, das nur die Zone sendet:** Das lässt sich in der App so einstellen. Dann ist die Zone „Zuhause“ die Grenze, und Garten oder Nachbarschaft unterscheidet IQHome nur mit Koordinaten. Auch der Urlaub beginnt dann nicht von selbst. Ganz ohne Standort zählt das Handy wie eines ohne App.
 - **Handy ohne App:** IQHome erkennt es an seiner Adresse (MAC) im WLAN, zum Beispiel über die Integration FRITZ!Box Tools. Sie bleibt gleich, auch wenn die IP wechselt.
 - **Euer WLAN:** Name und Router lernt IQHome von selbst, wenn ein Handy eine Stunde am Haus verbunden ist. Ein Router, der weit weg auftaucht, ist ein Hotspot und zählt nie.
 - **Bewegung im leeren Haus:** Sind alle weg und drinnen bewegt sich trotzdem jemand, gilt das Haus erst nach 30 Minuten Ruhe als leer. Solange ein Saugroboter fährt, zählt Bewegung nicht.

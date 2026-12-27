@@ -250,7 +250,8 @@ class IQHomeRuntime:
         )
         home = (self.hass.config.latitude, self.hass.config.longitude)
         get = self.hass.states.get
-        signals = build_signals(self.config, self.sources, get, home, network, ts)
+        zones = self.hass.states.async_all("zone")
+        signals = build_signals(self.config, self.sources, get, home, network, ts, zones)
         for seen in signals.persons.values():
             if seen.position_at is not None and seen.position_at <= self._restored_until:
                 seen.position_at = None  # looks new, but nobody knows how old it is

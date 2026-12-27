@@ -1,4 +1,4 @@
-/* IQHome 0.2.0 · colours and building blocks, same family as IQLight.
+/* IQHome 0.2.1 · colours and building blocks, same family as IQLight.
  * Uses the real Home Assistant theme surfaces, so light and dark both work. */
 export const DESIGN_CSS = `
 :host {
