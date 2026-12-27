@@ -18,6 +18,7 @@ from homeassistant.core import Context, CoreState
 from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -29,7 +30,7 @@ except ImportError:  # Home Assistant before 2026.12
         async_fire_time_changed,
     )
 
-from custom_components.iqhome.const import DOMAIN, VERSION
+from custom_components.iqhome.const import DOMAIN, SIGNAL_UPDATE, VERSION
 from custom_components.iqhome.models import Configuration
 
 SETTINGS = {
@@ -721,6 +722,76 @@ async def test_buttons_and_log_of_the_page(clock, world, entry, page):
     before = answer["result"]["entries"][0]["id"]
     answer = await send(type="iqhome/log", topics=["house"], before=before)
     assert [e["text"] for e in answer["result"]["entries"]] == ["Haus: Nacht"]
+
+
+async def test_a_new_wifi_is_asked_and_not_guessed(clock, world, entry, hass_ws_client):
+    async def answer(name: str, ours: bool) -> dict:
+        await page.send_json_auto_id(
+            {"type": "iqhome/button", "button": "wifi", "name": name, "on": ours}
+        )
+        return await page.receive_json()
+
+    async def connected(names: dict[str, str]) -> None:
+        gps = {"latitude": world.config.latitude, "longitude": world.config.longitude}
+        for person, name in names.items():
+            world.states.async_set(f"sensor.{person}_wifi", name)
+        await clock(1)
+        for person in names:
+            world.states.async_set(
+                f"device_tracker.{person}", "home", {**gps, "gps_accuracy": 10}, force_update=True
+            )
+        await clock(14)
+
+    runtime = entry.runtime_data
+    persons = [
+        {**person, "location_entity": f"device_tracker.{person['id']}"}
+        for person in SETTINGS["persons"]
+    ]
+    await runtime.save_config({**SETTINGS, "persons": persons})
+    pushed = []
+    async_dispatcher_connect(
+        world, SIGNAL_UPDATE, lambda: pushed.append(runtime.engine.wifi_questions())
+    )
+    await connected({"anna": "Neues Netz", "ben": "Nachbarn"})
+    assert runtime.snapshot()["found"]["wifi_questions"] == ["Nachbarn", "Neues Netz"]
+    assert pushed[-1] == ["Nachbarn", "Neues Netz"]  # an open page shows it by itself
+
+    page = await hass_ws_client(world)
+    result = (await answer("Neues Netz", True))["result"]
+    assert result["config"]["house"]["wifi_names"] == ["Heimnetz", "Neues Netz"]
+    assert result["found"]["wifi_questions"] == ["Nachbarn"]
+    result = (await answer("Nachbarn", False))["result"]
+    assert result["config"]["house"]["wifi_names"] == ["Heimnetz", "Neues Netz"]
+    assert result["found"]["wifi_questions"] == []
+    error = (await answer("Nachbarn", True))["error"]
+    assert error["message"] == "Diese Frage ist schon beantwortet"
+
+    assert await restarted(world, entry) is ConfigEntryState.LOADED
+    await connected({"ben": "Nachbarn"})
+    assert entry.runtime_data.snapshot()["found"]["wifi_questions"] == []
+    assert entry.runtime_data.config.house.wifi_names == ["Heimnetz", "Neues Netz"]
+
+
+async def test_names_learned_before_become_visible(world, entry, hass_storage):
+    assert await world.config_entries.async_unload(entry.entry_id)
+    memory = hass_storage["iqhome.state"]["data"]["memory"]
+    memory["learned"] = {
+        "names": {"Heimnetz": 3600.0, "Gelernt": 3600.0, "Kurz": 60.0},
+        "routers": {"aa:aa:aa:aa:aa:aa": 3600.0, "bb:bb:bb:bb:bb:bb": -1.0},
+    }
+    await world.config_entries.async_setup(entry.entry_id)
+    await world.async_block_till_done()
+    runtime = entry.runtime_data
+    assert runtime.config.house.wifi_names == ["Heimnetz", "Gelernt"]
+    assert runtime.engine.known_routers() == {"aa:aa:aa:aa:aa:aa"}
+    assert set(runtime.engine.memory.hotspots) == {"bb:bb:bb:bb:bb:bb"}
+    note = "Gelernte WLAN-Namen stehen jetzt unter „Regeln“"
+    assert texts(entry, "system").count(note) == 1
+    # Deleted is deleted, also after the next start.
+    await runtime.save_config(SETTINGS)
+    assert await restarted(world, entry) is ConfigEntryState.LOADED
+    assert entry.runtime_data.config.house.wifi_names == ["Heimnetz"]
+    assert texts(entry, "system").count(note) == 1
 
 
 async def test_page_is_for_admins_only(clock, world, entry, hass_ws_client, hass_admin_user):

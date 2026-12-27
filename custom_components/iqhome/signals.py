@@ -19,6 +19,8 @@ _METERS = {"m": 1.0, "km": 1000.0, "mi": 1609.344, "ft": 0.3048, "yd": 0.9144}
 # Nobody on earth can be further away.
 _HALF_WAY_ROUND_M = 20_100_000
 _NOT_CONNECTED = ("<not connected>", "not connected")
+# Connected, but the app must not see the name. This is no name of a WLAN.
+_NO_NAME = ("<unknown ssid>", "unknown ssid")
 # Phones report an empty dummy address without permission.
 _DUMMY_ROUTERS = ("02:00:00:00:00:00", "00:00:00:00:00:00")
 ROBOT_DRIVES = ("cleaning", "returning")
@@ -180,6 +182,8 @@ def read_network(wifi: Any, router: Any, network: Network) -> tuple[str | None, 
     name = wifi.state.strip() if _readable(wifi) else ""
     if name.casefold() in _NOT_CONNECTED:
         return NONE, "", ""
+    if name.casefold() in _NO_NAME:
+        name = ""
     if router_id and router_id in network.routers:
         return ROUTER, name, router_id
     if not name:

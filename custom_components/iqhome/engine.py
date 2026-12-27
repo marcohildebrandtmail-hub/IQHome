@@ -29,6 +29,7 @@ from .const import (
 from .models import Configuration, Person
 from .presence import (
     NAME,
+    ROUTER,
     Around,
     CarStart,
     PersonMemory,
@@ -54,6 +55,12 @@ CLOSE_ENOUGH_M = 500
 # So long connected at the house, then a router belongs to it.
 LEARN_SECONDS = 3600.0
 MAX_LEARN_STEP = 120
+# So long somebody was in an unknown WLAN at the house, then ask whose it is.
+ASK_SECONDS = 600.0
+NOT_OURS = -1.0
+DAY_SECONDS = 86400
+HOTSPOT_DAYS = 90
+MAX_LEARNED = 30
 
 
 @dataclass
@@ -120,8 +127,12 @@ class Memory:
     inside_before: float | None = None
     door_at: float | None = None
     door_closed_at: float | None = None
-    # What IQHome learned about the home network: name or router → seconds, or -1 = foreign.
+    # "routers": our routers → seconds they were seen at the house.
     learned: dict[str, dict[str, float]] = field(default_factory=dict)
+    # Routers with our WLAN name far away → when that was. They never count.
+    hotspots: dict[str, float] = field(default_factory=dict)
+    # WLAN names at the house that nobody confirmed yet → seconds, or -1 = not ours.
+    wifi_seen: dict[str, float] = field(default_factory=dict)
     # Ended by hand: do not start again in the same night.
     vacation_paused_until: float | None = None
     # The way back only counts after everybody was really far away.
@@ -161,6 +172,15 @@ class Memory:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def take_learned_names(self, ts: float) -> list[str]:
+        """Until version 0.3 names counted without asking. Now they belong to the settings."""
+        routers = self.learned.get("routers", {})
+        for router in [router for router, seconds in routers.items() if seconds < 0]:
+            del routers[router]
+            self.hotspots[router] = ts
+        names = self.learned.pop("names", {})
+        return [name for name, seconds in names.items() if seconds >= LEARN_SECONDS]
 
 
 def minutes_of(value: str) -> int:
@@ -210,6 +230,13 @@ class Engine:
         self._forget_removed()
 
     def set_config(self, config: Configuration) -> None:
+        before, names = self.config.house.wifi_names, config.house.wifi_names
+        for name in names:
+            self.memory.wifi_seen.pop(name, None)
+        if any(name not in names for name in before):
+            # Its routers are not ours any more either. The others are learned again. The name
+            # may become a question again: it could be missing by mistake, in older settings.
+            self.memory.learned["routers"] = {}
         self.config = config
         self._forget_removed()
 
@@ -299,44 +326,73 @@ class Engine:
         }
 
     # ----------------------------------------------------------------- learning
-    def known(self, kind: str) -> set[str]:
-        """Names ("names") or routers ("routers") that belong to this home."""
-        house = self.config.house
-        by_hand = set(house.wifi_names if kind == "names" else house.router_ids)
-        learned = self.memory.learned.get(kind, {})
-        return by_hand | {key for key, value in learned.items() if value >= LEARN_SECONDS}
+    def known_routers(self) -> set[str]:
+        learned = self.memory.learned.get("routers", {})
+        return set(self.config.house.router_ids) | {
+            router for router, seconds in learned.items() if seconds >= LEARN_SECONDS
+        }
+
+    def wifi_questions(self) -> list[str]:
+        """Names of a WLAN seen at the house. Only somebody who lives here knows whose it is."""
+        return sorted(
+            name
+            for name, seconds in self.memory.wifi_seen.items()
+            if seconds >= ASK_SECONDS and name not in self.config.house.wifi_names
+        )
 
     def _learn(self, signals: Signals, ts: float) -> None:
-        """A router that is seen at the house again and again belongs to it.
+        """A router with our WLAN name that is seen at the house again and again belongs to it.
 
-        One that shows up far away is a hotspot and never counts again.
+        One that shows up far away is a hotspot. Other WLANs far away are nobody's business.
         """
         step = 0.0 if self._last is None else min(MAX_LEARN_STEP, max(0.0, ts - self._last))
         self._last = ts
-        names = self.memory.learned.setdefault("names", {})
-        routers = self.memory.learned.setdefault("routers", {})
-        rules = self.config.rules
+        mem, house = self.memory, self.config.house
+        routers = mem.learned.setdefault("routers", {})
         counted: set[str] = set()
         for person_id, seen in signals.persons.items():
-            memory = self.memory.persons.get(person_id)
+            memory = mem.persons.get(person_id)
             if memory is None or not seen.exact:
                 continue
             # The position has to belong to this connection.
             fresh = seen.position_at is not None and seen.position_at >= (memory.net_at or ts)
             if not fresh:
                 continue
-            if is_far(seen, rules):
-                if seen.router_id and ts - (memory.far_since or ts) >= 60:
-                    routers[seen.router_id] = -1.0
+            router, name = seen.router_id, seen.wifi_name
+            if is_far(seen, self.config.rules):
+                ours = seen.network in (NAME, ROUTER) and router not in house.router_ids
+                if router and ts - (memory.far_since or ts) >= 60 and (
+                    router in mem.hotspots or ours
+                ):
+                    routers.pop(router, None)
+                    # Once a day is enough, everything here is written to the disk.
+                    if ts - mem.hotspots.get(router, 0.0) >= DAY_SECONDS:
+                        mem.hotspots[router] = ts
                 continue
-            if not at_house(seen, rules):
+            if not at_house(seen, self.config.rules):
                 continue
-            for store, key in ((names, seen.wifi_name), (routers, seen.router_id)):
-                if key and key not in counted and store.get(key, 0.0) >= 0:
-                    counted.add(key)
-                    # Only a router with our WLAN name can be ours.
-                    if store is names or seen.network == NAME:
-                        store[key] = min(LEARN_SECONDS, store.get(key, 0.0) + step)
+            if name and name not in counted and name not in house.wifi_names:
+                counted.add(name)
+                if (seconds := mem.wifi_seen.get(name, 0.0)) != NOT_OURS:
+                    mem.wifi_seen[name] = min(ASK_SECONDS, seconds + step)
+            if router and router not in counted and seen.network == NAME:
+                counted.add(router)
+                routers[router] = min(LEARN_SECONDS, routers.get(router, 0.0) + step)
+        self._forget_old(ts)
+
+    def _forget_old(self, ts: float) -> None:
+        mem = self.memory
+        for router, at in list(mem.hotspots.items()):
+            if ts - at > HOTSPOT_DAYS * DAY_SECONDS:
+                del mem.hotspots[router]
+        # The ones seen least go first. What somebody answered stays the longest.
+        for store in (mem.hotspots, mem.wifi_seen, mem.learned["routers"]):
+            while len(store) > MAX_LEARNED:
+                del store[min(store, key=lambda key: (store[key] == NOT_OURS, store[key]))]
+
+    def decide_wifi(self, name: str) -> None:
+        """No, this WLAN is not ours. Never ask again."""
+        self.memory.wifi_seen[name] = NOT_OURS
 
     # ------------------------------------------------------------------ persons
     def _around(self, person: Person) -> Around:

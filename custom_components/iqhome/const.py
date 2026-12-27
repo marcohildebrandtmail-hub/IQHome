@@ -2,7 +2,7 @@
 
 DOMAIN = "iqhome"
 NAME = "IQHome"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 PANEL_WEBCOMPONENT = f"iqhome-panel-{VERSION.replace('.', '-')}"
 STORAGE_VERSION = 1
 # Sent to every open page when something it shows has changed.

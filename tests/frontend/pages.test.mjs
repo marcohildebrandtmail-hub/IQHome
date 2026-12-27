@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { groupMeta } from "../../custom_components/iqhome/frontend/iqhome-devices.js";
 import { TOPICS, entriesHtml, recordHtml, renderCompare, scoreText, verdictOf } from "../../custom_components/iqhome/frontend/iqhome-history.js";
-import { companionHtml, guestText, realHtml, renderStart, stepsHtml, withoutSigns } from "../../custom_components/iqhome/frontend/iqhome-start.js";
+import { bindStart, companionHtml, guestText, realHtml, renderStart, stepsHtml, withoutSigns } from "../../custom_components/iqhome/frontend/iqhome-start.js";
 
 import { renderRules, versionsHtml } from "../../custom_components/iqhome/frontend/iqhome-rules.js";
 import { newCar, newPerson } from "../../custom_components/iqhome/frontend/iqhome-utils.js";
@@ -21,16 +21,16 @@ const gast = { ...anna, id: "gast", name: "Gast", state: "weg", place: "unterweg
 
 function state(extra = {}) {
   return {
-    version: "0.3.0", ready: true, revision: 0, old_states: { house: "zu_hause" },
+    version: "0.4.0", ready: true, revision: 0, old_states: { house: "zu_hause" },
     house: { state: "zu_hause", since: ts, why: "", walk_since: null },
     persons: [anna], guests: [gast],
     children: [], companions: [], last_change: null,
     guest: { on: false, manual: false, signal: false, since: null, why: "", until: null },
     comparison: { since: ts, topics: [{ key: "house", same_percent: 99.5 }], records: [] },
-    found: { phones: [{ id: "p1", name: "Annas Handy" }], network: [], bluetooth: [], wifi_names: ["Heim"], routers: 1 },
+    found: { phones: [{ id: "p1", name: "Annas Handy" }], network: [], bluetooth: [], wifi_questions: [], routers: 1 },
     config: {
       persons: [{ ...newPerson(), id: "anna", name: "Anna", phones: ["p1"] }], guests: [], cars: [], children: [],
-      house: { wifi_names: [], router_ids: [], doors: [], cameras: [], motion: [], robots: [] },
+      house: { wifi_names: ["Heim"], router_ids: [], doors: [], cameras: [], motion: [], robots: [] },
       guest_signs: [], openings: [], groups: [],
       night: { bed_sensors: [], quiet_sensors: [], wake_sensors: [], charging: [], awake: [] },
       rules: { vacation_time: "22:00", vacation_km: 70 }, compare: { away: [{ entity_id: "a.b" }], night: [], vacation: [], guest: [] },
@@ -88,8 +88,26 @@ test("start leads through the first steps", () => {
   assert.equal(withoutSigns({ phones: [], trackers: 1 }, newPerson()), false);
   const off = panel({ persons: [{ ...anna, phones: [{ name: "Annas Handy", missing: ["WLAN-BSSID"] }] }] });
   assert.match(renderStart(off), /in der App noch aus[\s\S]*Annas Handy<\/strong> \(Anna\): WLAN-BSSID/);
-  const learning = panel({ found: { ...state().found, wifi_names: [], routers: 0 } });
-  assert.match(renderStart(learning), /lernt noch euer WLAN/);
+  const learning = panel();
+  learning._state.config.house.wifi_names = [];
+  assert.match(renderStart(learning), /kennt euer WLAN noch nicht/);
+});
+
+test("a new WLAN is a question with two answers", () => {
+  const asked = panel({ found: { ...state().found, wifi_questions: ["Neu", "<b>Böse</b>"] } });
+  asked._state.config.house.wifi_names = [];
+  const html = renderStart(asked);
+  assert.match(html, /Ist „Neu“ euer WLAN\?[\s\S]*data-wifi="0" data-ours="true">Ja, unseres[\s\S]*data-wifi="0" data-ours="false">Nein/);
+  assert.match(html, /&lt;b&gt;Böse/);
+  assert.doesNotMatch(html, /<b>|kennt euer WLAN noch nicht/);
+  const sent = [];
+  asked._press = (message) => sent.push(message);
+  const buttons = [["0", "true"], ["1", "false"]].map(([wifi, ours]) => ({ dataset: { wifi, ours }, addEventListener: (_, run) => run() }));
+  bindStart(asked, { querySelectorAll: (what) => (what === "[data-wifi]" ? buttons : []), querySelector: () => null });
+  assert.deepEqual(sent, [
+    { button: "wifi", name: "Neu", on: true },
+    { button: "wifi", name: "<b>Böse</b>", on: false },
+  ]);
 });
 
 test("a person shows the place and, when opened, every sign", () => {
@@ -197,7 +215,8 @@ test("every box of the rules can be drawn", () => {
   assert.match(html, /Annas Handy<small>alle nützlichen Sensoren gefunden/);
   assert.match(html, /aa:bb:cc:00:11:22, vom Router noch nicht gemeldet/);
   assert.match(html, /data-member="cars\.0\.drivers" value="anna" checked/);
-  assert.match(html, /Gelernt: Heim, 1 Router-Kennung\./);
+  assert.match(html, /Euer WLAN<\/strong><span class="meta">Heim</);
+  assert.match(html, /bisher 1 Kennung\./);
   assert.match(html, /data-picker="guests\.0\.old_signs"/);
 });
 

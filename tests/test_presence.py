@@ -17,7 +17,8 @@ from custom_components.iqhome.const import (
     NEARBY,
     PRESENT,
 )
-from custom_components.iqhome.engine import Engine, Memory
+from custom_components.iqhome.engine import HOTSPOT_DAYS, MAX_LEARNED, Engine, Memory
+from custom_components.iqhome.models import Configuration
 from custom_components.iqhome.presence import NAME, NONE, OTHER, ROUTER, PersonSignals, evidence
 
 from .conftest import CAMERA, CONFIG, DOOR, INSIDE, SMART, House
@@ -566,28 +567,141 @@ def test_correcting_a_person_counts_until_the_signs_change(smart):
         smart.engine.correct("niemand", GONE, smart.signals, smart.now)
 
 
-def test_routers_and_names_are_learned(smart):
-    smart.change("anna", network=NAME, wifi_name="Heimnetz", router_id="aa:aa:aa:aa:aa:aa")
-    smart.phone(
-        "anna", NAME, 5, wifi_name="Heimnetz", router_id="aa:aa:aa:aa:aa:aa"
-    )
+OUR_ROUTER, STRANGE_ROUTER = "aa:aa:aa:aa:aa:aa", "bb:bb:bb:bb:bb:bb"
+
+
+def settings(house: House, *names: str) -> Configuration:
+    data = house.engine.config.to_dict()
+    data["house"]["wifi_names"] = list(names)
+    return Configuration.from_dict(data)
+
+
+def test_our_routers_are_learned(smart):
+    smart.phone("anna", NAME, 5, wifi_name="Heimnetz", router_id=OUR_ROUTER)
     smart.run(50)
-    assert smart.engine.known("routers") == set()
+    assert smart.engine.known_routers() == set()
     smart.run(15)
-    assert smart.engine.known("routers") == {"aa:aa:aa:aa:aa:aa"}
-    assert smart.engine.known("names") == {"Heimnetz"}
-    learned = json.dumps(smart.engine.memory.learned)
+    assert smart.engine.known_routers() == {OUR_ROUTER}
+    learned = json.dumps(smart.engine.memory.to_dict()["learned"])
     smart.run(60)
     assert json.dumps(smart.engine.memory.learned) == learned  # nothing to save any more
 
 
 def test_a_hotspot_is_never_learned(smart):
-    smart.phone("ben", NAME, 22500, wifi_name="Heimnetz", router_id="bb:bb:bb:bb:bb:bb")
+    smart.phone("ben", NAME, 22500, wifi_name="Heimnetz", router_id=STRANGE_ROUTER)
     smart.run(90)
-    assert smart.engine.memory.learned["routers"] == {"bb:bb:bb:bb:bb:bb": -1}
-    smart.phone("ben", NAME, 5, wifi_name="Heimnetz", router_id="bb:bb:bb:bb:bb:bb")
+    assert set(smart.engine.memory.hotspots) == {STRANGE_ROUTER}
+    # From now on the router is known as foreign, also at the house.
+    smart.phone("ben", OTHER, 5, wifi_name="Heimnetz", router_id=STRANGE_ROUTER)
     smart.run(90)
-    assert smart.engine.known("routers") == set()
+    assert smart.engine.known_routers() == set()
+
+
+def test_a_learned_router_that_travels_is_a_hotspot(smart):
+    smart.phone("ben", NAME, 5, wifi_name="Heimnetz", router_id=STRANGE_ROUTER)
+    smart.run(65)
+    assert smart.engine.known_routers() == {STRANGE_ROUTER}
+    smart.phone("ben", ROUTER, 22500, wifi_name="Heimnetz", router_id=STRANGE_ROUTER)
+    smart.run(3)
+    assert smart.engine.known_routers() == set()
+    assert set(smart.engine.memory.hotspots) == {STRANGE_ROUTER}
+
+
+def test_a_router_entered_by_hand_is_no_hotspot(smart):
+    data = smart.engine.config.to_dict()
+    data["house"]["router_ids"] = [OUR_ROUTER]
+    smart.engine.set_config(Configuration.from_dict(data))
+    smart.phone("ben", ROUTER, 22500, wifi_name="Heimnetz", router_id=OUR_ROUTER)
+    smart.run(5)
+    assert smart.engine.known_routers() == {OUR_ROUTER}
+    assert smart.engine.memory.hotspots == {}
+
+
+def test_foreign_routers_are_not_collected(smart):
+    """Every train and every shop has one. They are not remembered at all."""
+    for number in range(50):
+        smart.phone("ben", OTHER, 22500, wifi_name="Zug", router_id=f"cc:cc:cc:cc:cc:{number:02x}")
+        smart.run(3)
+    memory = smart.engine.memory
+    assert (memory.hotspots, memory.wifi_seen, memory.learned["routers"]) == ({}, {}, {})
+
+
+def test_hotspots_are_forgotten_some_day(smart):
+    """Many phones make up a new address every time the hotspot is switched on."""
+    memory = smart.engine.memory
+    for number in range(MAX_LEARNED + 5):
+        smart.phone("ben", NAME, 22500, router_id=f"cc:cc:cc:cc:cc:{number:02x}")
+        smart.run(3)
+    assert len(memory.hotspots) == MAX_LEARNED
+    assert "cc:cc:cc:cc:cc:00" not in memory.hotspots  # the oldest went first
+    before = dict(memory.hotspots)
+    smart.run(60)
+    assert memory.hotspots == before  # nothing to write every minute
+    smart.phone("ben", NAME, 5)
+    smart.run(HOTSPOT_DAYS * 1440 + 60, every=60)
+    assert memory.hotspots == {}
+
+
+def test_a_new_wifi_at_the_house_is_a_question(smart):
+    smart.phone("anna", OTHER, 5, wifi_name="Nachbarn")
+    smart.phone("ben", OTHER, 22500, wifi_name="Café")
+    smart.run(8)
+    assert smart.engine.wifi_questions() == []
+    smart.run(5)
+    assert smart.engine.wifi_questions() == ["Nachbarn"]
+    assert smart.engine.config.house.wifi_names == []  # nothing counts without an answer
+    seen = json.dumps(smart.engine.memory.wifi_seen)
+    smart.run(60)
+    assert json.dumps(smart.engine.memory.wifi_seen) == seen  # nothing to write
+    smart.engine.decide_wifi("Nachbarn")
+    smart.run(60)
+    assert smart.engine.wifi_questions() == []
+
+
+def test_a_confirmed_wifi_is_no_question_any_more(smart):
+    smart.phone("anna", OTHER, 5, wifi_name="Heimnetz")
+    smart.run(12)
+    assert smart.engine.wifi_questions() == ["Heimnetz"]
+    smart.engine.set_config(settings(smart, "Heimnetz"))
+    smart.run(60)
+    assert smart.engine.wifi_questions() == []
+    assert smart.engine.memory.wifi_seen == {}
+
+
+def test_a_deleted_wifi_takes_its_routers_along(smart):
+    smart.engine.set_config(settings(smart, "Heimnetz", "Nachbarn"))
+    smart.phone("anna", NAME, 5, wifi_name="Nachbarn", router_id=STRANGE_ROUTER)
+    smart.run(65)
+    assert smart.engine.known_routers() == {STRANGE_ROUTER}
+    smart.engine.set_config(settings(smart, "Heimnetz"))
+    assert smart.engine.known_routers() == set()
+    smart.phone("anna", OTHER, 5, wifi_name="Nachbarn", router_id=STRANGE_ROUTER)
+    smart.run(65)
+    assert smart.engine.known_routers() == set()
+    # Maybe only older settings were loaded, so ask once instead of never again.
+    assert smart.engine.wifi_questions() == ["Nachbarn"]
+
+
+def test_answers_stay_when_there_is_too_much_to_remember(smart):
+    smart.engine.decide_wifi("Nachbarn")
+    for number in range(MAX_LEARNED + 5):
+        smart.phone("anna", OTHER, 5, wifi_name=f"Netz {number}")
+        smart.run(2)
+    assert len(smart.engine.memory.wifi_seen) == MAX_LEARNED
+    assert smart.engine.memory.wifi_seen["Nachbarn"] < 0
+
+
+def test_what_version_0_3_learned_is_taken_over():
+    memory = Memory.from_dict({
+        "learned": {
+            "names": {"Heimnetz": 3600.0, "Kurz": 600.0},
+            "routers": {OUR_ROUTER: 3600.0, STRANGE_ROUTER: -1.0},
+        }
+    })
+    assert memory.take_learned_names(1000.0) == ["Heimnetz"]
+    assert memory.learned == {"routers": {OUR_ROUTER: 3600.0}}
+    assert memory.hotspots == {STRANGE_ROUTER: 1000.0}
+    assert memory.take_learned_names(2000.0) == []
 
 
 # --------------------------------------------------------------------- basics

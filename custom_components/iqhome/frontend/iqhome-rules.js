@@ -1,8 +1,8 @@
-/* IQHome 0.3.0 · Regeln: who lives here, and which signs mean what */
+/* IQHome 0.4.0 · Regeln: who lives here, and which signs mean what */
 import {
   box, chooseFrom, entityList, field, members, more, oneEntity, signList,
-} from "./iqhome-form.js?v=0.3.0";
-import { clockSeconds, completeSettings, dayLabel, escapeHtml, icon, parseSettings } from "./iqhome-utils.js?v=0.3.0";
+} from "./iqhome-form.js?v=0.4.0";
+import { clockSeconds, completeSettings, dayLabel, escapeHtml, icon, parseSettings } from "./iqhome-utils.js?v=0.4.0";
 
 const MOTION = ["binary_sensor"];
 const number = (min, step = 1) => ({ type: "number", attrs: `min="${min}" step="${step}" inputmode="decimal"` });
@@ -113,10 +113,10 @@ function sections(panel) {
     }],
     ["wifi", {
       icon: "mdi:wifi", title: "Euer WLAN",
-      meta: house.wifi_names.length || house.router_ids.length || found.wifi_names.length ? "bekannt" : "wird noch gelernt",
-      body: () => `<p class="meta">IQHome lernt Name und Router von selbst, wenn ein Handy eine Stunde am Haus verbunden ist. Ein Router, der weit weg auftaucht, ist ein Hotspot und zählt nie.</p>
-        <p class="meta seen-wifi">Gelernt: ${found.wifi_names.length ? escapeHtml(found.wifi_names.join(", ")) : "noch kein Name"}, ${countText(found.routers, "Router-Kennung", "Router-Kennungen")}.</p>
-        <div class="form-grid gap">${listField("Zusätzliche Namen", "house.wifi_names", house.wifi_names, "Mehrere mit Komma trennen")}
+      meta: house.wifi_names.length ? escapeHtml(house.wifi_names.join(", ")) : house.router_ids.length ? "bekannt" : "noch nicht bekannt",
+      body: () => `<p class="meta">Ist ein Handy am Haus in einem neuen WLAN, fragt IQHome auf der Startseite, ob es eures ist. Hier kannst du Namen ergänzen und löschen.</p>
+        <p class="meta seen-wifi">Eure Router lernt IQHome von selbst, bisher ${countText(found.routers, "Kennung", "Kennungen")}. Ein Router, der weit weg auftaucht, ist ein Hotspot und zählt nie.</p>
+        <div class="form-grid gap">${listField("Name eures WLANs", "house.wifi_names", house.wifi_names, "Mehrere mit Komma trennen")}
         ${listField("Zusätzliche Router-Kennungen", "house.router_ids", house.router_ids, "Freiwillig, zum Beispiel aa:bb:cc:dd:ee:ff")}</div>`,
     }],
     ["distance", {

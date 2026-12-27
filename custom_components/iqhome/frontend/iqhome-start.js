@@ -1,8 +1,8 @@
-/* IQHome 0.3.0 · Start: how the house is right now, and why */
+/* IQHome 0.4.0 · Start: how the house is right now, and why */
 import {
   HOUSE, PLACES, clock, companionState, dayLabel, escapeHtml, icon, joinNames, nameOf,
   shortList, sinceText,
-} from "./iqhome-utils.js?v=0.3.0";
+} from "./iqhome-utils.js?v=0.4.0";
 
 function bannerHtml(st) {
   const house = HOUSE[st.house.state] || HOUSE.zu_hause;
@@ -58,8 +58,12 @@ function setupHtml(st) {
     out.push(notice("mdi:cellphone-cog", `Diese Sensoren sind in der App noch aus. Mit ihnen erkennt IQHome genauer, wo ihr seid.<br>${missing.join("<br>")}
       <div class="meta">Am Handy in der Home-Assistant-App: Einstellungen, Companion App, Sensoren verwalten.</div>`));
   }
-  if (!config.house.wifi_names.length && !config.house.router_ids.length && !found.wifi_names.length && !found.routers) {
-    out.push(notice("mdi:wifi-star", "IQHome lernt noch euer WLAN. Das dauert etwa eine Stunde, in der ein Handy zu Hause ist."));
+  for (const [index, name] of found.wifi_questions.entries()) {
+    out.push(notice("mdi:wifi-star", `Ist „${escapeHtml(name)}“ euer WLAN? Ein Handy war damit am Haus verbunden.
+      <div class="btn-row"><button class="btn btn-sm btn-primary" data-wifi="${index}" data-ours="true">Ja, unseres</button><button class="btn btn-sm" data-wifi="${index}" data-ours="false">Nein</button></div>`));
+  }
+  if (!config.house.wifi_names.length && !config.house.router_ids.length && !found.wifi_questions.length) {
+    out.push(notice("mdi:wifi-star", "IQHome kennt euer WLAN noch nicht. War ein Handy 10 Minuten damit am Haus verbunden, fragt IQHome hier nach."));
   }
   return out.join("");
 }
@@ -220,6 +224,10 @@ export function bindStart(panel, root) {
       if (!panel._open.delete(key)) panel._open.add(key);
       panel._render();
     }));
+  root.querySelectorAll("[data-wifi]").forEach((el) =>
+    el.addEventListener("click", () => panel._press({
+      button: "wifi", name: panel._state.found.wifi_questions[Number(el.dataset.wifi)], on: el.dataset.ours === "true",
+    })));
   root.querySelectorAll("[data-correct]").forEach((el) =>
     el.addEventListener("click", () =>
       panel._press({ button: "person", person: el.dataset.correct, on: el.dataset.on === "true" })));

@@ -105,11 +105,12 @@ def ws_versions(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
     {
         vol.Required("type"): "iqhome/button",
         vol.Required("button"): vol.In(
-            ("good_night", "good_morning", "guest", "end_vacation", "person")
+            ("good_night", "good_morning", "guest", "end_vacation", "person", "wifi")
         ),
         vol.Optional("on", default=True): bool,
         vol.Optional("person", default=""): str,
         vol.Optional("until", default=""): str,
+        vol.Optional("name", default=""): str,
     }
 )
 @websocket_api.require_admin
@@ -124,6 +125,8 @@ async def ws_button(hass: HomeAssistant, connection: Connection, msg: dict) -> N
         runtime.good_morning()
     elif button == "guest":
         runtime.set_guest(msg["on"], msg["until"], connection.user.name or "")
+    elif button == "wifi":
+        await runtime.answer_wifi(msg["name"], msg["on"])
     elif button == "person":
         runtime.correct_person(msg["person"], msg["on"])
     else:

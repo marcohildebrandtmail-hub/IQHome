@@ -100,10 +100,23 @@ class IQHomeRuntime:
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
         self.config, memory, self.journal, self.comparison = await self.store.async_load()
+        await self._names_to_settings(memory)
         self.engine = brain.Engine(self.config, memory)
         if self.hass.state is not CoreState.running:
             self._restored_until = float("inf")
         self._unsubs.append(async_at_started(self.hass, self._begin))
+
+    async def _names_to_settings(self, memory: brain.Memory) -> None:
+        names = self.config.house.wifi_names
+        learned = memory.take_learned_names(dt_util.utcnow().timestamp())
+        if new := [name for name in learned if name not in names]:
+            names += new
+            await self.store.async_save_config(self.config)
+            self._log(
+                "system",
+                "Gelernte WLAN-Namen stehen jetzt unter „Regeln“",
+                "Bitte einmal ansehen, ob alle euch gehören",
+            )
 
     async def _begin(self, _hass: HomeAssistant) -> None:
         """Home Assistant runs: from now on the states can be trusted."""
@@ -272,11 +285,10 @@ class IQHomeRuntime:
         self._publish_changes()
 
     def _read_signals(self, ts: float) -> brain.Signals:
-        learned = self.engine.memory.learned.get("routers", {})
         network = Network(
-            names=self.engine.known("names"),
-            routers=self.engine.known("routers"),
-            foreign={router for router, seconds in learned.items() if seconds < 0},
+            names=set(self.config.house.wifi_names),
+            routers=self.engine.known_routers(),
+            foreign=set(self.engine.memory.hotspots),
         )
         home = (self.hass.config.latitude, self.hass.config.longitude)
         get = self.hass.states.get
@@ -474,6 +486,19 @@ class IQHomeRuntime:
         state = PRESENT if present else GONE
         self._press(self.engine.correct(person_id, state, self.signals, dt_util.now()))
 
+    async def answer_wifi(self, name: str, ours: bool) -> None:
+        """The answer to „Ist das euer WLAN?“."""
+        self._need_ready()
+        if name not in self.engine.wifi_questions():
+            raise ValueError("Diese Frage ist schon beantwortet")
+        if not ours:
+            self.engine.decide_wifi(name)
+            self._press([])
+            return
+        base, config = self.config.to_dict(), self.config.to_dict()
+        config["house"]["wifi_names"].append(name)
+        await self.save_config(config, base)
+
     def end_vacation(self) -> None:
         self._need_ready()
         self._press(self.engine.end_vacation(dt_util.now()))
@@ -493,7 +518,8 @@ class IQHomeRuntime:
         memory = self.engine.memory
         people = [(p.state, p.place, p.why, p.odd, p.fixed) for p in memory.persons.values()]
         guest = (memory.guest, memory.guest_manual, memory.guest_until)
-        return last, people, guest, dict(self.old_states), len(self.comparison.records)
+        questions = self.engine.wifi_questions()
+        return last, people, guest, questions, dict(self.old_states), len(self.comparison.records)
 
     def _publish_changes(self) -> None:
         """Motion sensors change all the time, but the page only needs what it shows."""
@@ -534,13 +560,12 @@ class IQHomeRuntime:
 
     def _found(self) -> dict[str, Any]:
         """What Home Assistant offers for the settings page."""
-        house = self.config.house
         return {
             "phones": app_phones(self.hass),
             "network": network_devices(self.hass),
             "bluetooth": paired_devices(self.hass, self.sources),
-            "wifi_names": sorted(self.engine.known("names") - set(house.wifi_names)),
-            "routers": len(self.engine.known("routers") - set(house.router_ids)),
+            "wifi_questions": self.engine.wifi_questions(),
+            "routers": len(self.engine.known_routers() - set(self.config.house.router_ids)),
         }
 
     def snapshot(self) -> dict[str, Any]:
