@@ -460,16 +460,28 @@ class Engine:
 
     @staticmethod
     def _signature(signals: PersonSignals) -> str:
-        far = signals.outside or (
-            signals.distance_m is not None and signals.distance_m > CLOSE_ENOUGH_M
+        """What the signs say, "None" for each one that cannot be read right now."""
+        far: bool | None = True if signals.outside else None
+        if far is None and signals.distance_m is not None:
+            far = signals.distance_m > CLOSE_ENOUGH_M
+        car = None if signals.car is None else bool(signals.car)
+        # The door only knows who comes. Nobody there says nothing.
+        here = bool(signals.here) or None
+        return f"{signals.network}|{signals.lan}|{far}|{car}|{here}"
+
+    @staticmethod
+    def _says_new(before: str, now: str) -> bool:
+        """A sign that cannot be read for a while is nothing new, and neither is its return."""
+        return any(
+            new not in ("None", old)
+            for old, new in zip(before.split("|"), now.split("|"), strict=False)
         )
-        return f"{signals.network}|{signals.lan}|{far}|{bool(signals.car)}|{bool(signals.here)}"
 
     def _still_fixed(self, mem: PersonMemory, signals: PersonSignals, place: str | None) -> bool:
         """„Stimmt nicht“ was pressed: that counts until the signs say something new."""
         if not mem.fixed:
             return False
-        if self._signature(signals) == mem.fixed_on and (
+        if not self._says_new(mem.fixed_on, self._signature(signals)) and (
             place is None or STATE_OF_PLACE[place] != mem.fixed
         ):
             return True
@@ -804,7 +816,10 @@ class Engine:
         return self._events
 
     def set_guest(self, guest: bool, until: str, by: str, now: datetime) -> None:
-        """Without a date it ends the next morning. A guest sensor that is on still wins."""
+        """Without a date it ends in the morning after this night.
+
+        A guest sensor that is on still wins.
+        """
         mem = self.memory
         if not guest:
             mem.guest_manual, mem.guest_until = False, None
@@ -816,7 +831,7 @@ class Engine:
             if day < now.date():
                 raise ValueError("Das Datum liegt in der Vergangenheit")
             end = end.replace(year=day.year, month=day.month, day=day.day, hour=23, minute=59)
-        else:
+        elif end <= now or not in_window(now, "00:00", self.config.rules.wake_from):
             end += timedelta(days=1)
         mem.guest_manual, mem.guest_manual_at, mem.guest_by = True, now.timestamp(), by
         mem.guest_long = bool(until)

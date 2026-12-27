@@ -160,7 +160,8 @@ class IQHomeRuntime:
 
     @callback
     def _before_stop(self, _event: Event) -> None:
-        """The comparison counts every minute but is not written every minute."""
+        """Not everything is written at once: the last motion, the minutes of the comparison."""
+        self.store.save_state(self._state_data)
         self.store.save_journal(self._journal_data)
 
     def _watch(self) -> None:

@@ -459,14 +459,29 @@ async def test_unreadable_memory_does_not_stop_iqhome(clock, world, hass_storage
     assert world.states.get("sensor.iqhome_haus").state == "nacht"
 
 
-async def test_everything_is_written_before_home_assistant_stops(clock, world, entry, hass_storage):
+async def test_everything_is_written_before_home_assistant_stops(
+    clock, world, entry, hass_storage, freezer
+):
+    async def motion_at_the_bed() -> None:
+        for state in ("on", "off"):
+            world.states.async_set("binary_sensor.bett", state)
+            await world.async_block_till_done()
+            freezer.tick(timedelta(seconds=10))
+            async_fire_time_changed(world, dt_util.utcnow())
+            await world.async_block_till_done()
+
     await clock(30)
+    await motion_at_the_bed()
+    await motion_at_the_bed()  # so soon after the first it only waits in the memory
+    moved = entry.runtime_data.engine.memory.bed_at
+    assert hass_storage["iqhome.state"]["data"]["memory"]["bed_at"] < moved
     world.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await world.async_block_till_done()
     world.bus.async_fire("homeassistant_final_write")
     await world.async_block_till_done()
     saved = hass_storage["iqhome.journal"]["data"]["comparison"]["days"]["house"]["2026-01-10"]
-    assert saved == [1800, 1800]
+    assert saved == [1840, 1840]
+    assert hass_storage["iqhome.state"]["data"]["memory"]["bed_at"] == moved
 
 
 async def test_unload_and_remove(clock, world, entry, hass_storage):
