@@ -15,6 +15,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .const import DOMAIN, SIGNAL_UPDATE
 from .journal import TOPICS
 from .runtime import IQHomeRuntime
+from .settings import ConflictError
 
 Connection = websocket_api.ActiveConnection
 
@@ -27,7 +28,7 @@ def get_runtime(hass: HomeAssistant) -> IQHomeRuntime:
 
 
 def register(hass: HomeAssistant) -> None:
-    for handler in (ws_subscribe, ws_save_config, ws_button, ws_log):
+    for handler in (ws_subscribe, ws_save_config, ws_versions, ws_button, ws_log):
         websocket_api.async_register_command(hass, handler)
 
 
@@ -38,6 +39,8 @@ def _answers_errors(func: Callable[..., Any]) -> Callable[..., Any]:
     async def wrapper(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
         try:
             await func(hass, connection, msg)
+        except ConflictError as err:
+            connection.send_error(msg["id"], "conflict", str(err))
         except (ValueError, HomeAssistantError) as err:
             connection.send_error(msg["id"], "iqhome_error", str(err))
 
@@ -70,6 +73,11 @@ def ws_subscribe(hass: HomeAssistant, connection: Connection, msg: dict) -> None
     {
         vol.Required("type"): "iqhome/config/save",
         vol.Required("config"): dict,
+        # The settings as they were when editing began, to see what was really changed.
+        vol.Optional("base"): dict,
+        # Yes, replace what another window changed in the same place.
+        vol.Optional("overwrite", default=False): bool,
+        # Sent by the page of version 0.2.1 and before.
         vol.Optional("revision"): int,
     }
 )
@@ -78,8 +86,19 @@ def ws_subscribe(hass: HomeAssistant, connection: Connection, msg: dict) -> None
 @_answers_errors
 async def ws_save_config(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
     runtime = get_runtime(hass)
-    await runtime.save_config(msg["config"], msg.get("revision"))
+    if "base" not in msg:
+        raise ValueError("Diese Seite ist noch die alte. Bitte neu laden und dann speichern.")
+    await runtime.save_config(msg["config"], msg["base"], msg["overwrite"])
     connection.send_result(msg["id"], runtime.snapshot())
+
+
+@websocket_api.websocket_command({vol.Required("type"): "iqhome/config/versions"})
+@websocket_api.require_admin
+@callback
+def ws_versions(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
+    """Earlier settings, the newest first."""
+    versions = get_runtime(hass).store.versions[1:]
+    connection.send_result(msg["id"], {"versions": versions})
 
 
 @websocket_api.websocket_command(

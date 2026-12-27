@@ -50,9 +50,25 @@ def _text(value: Any, default: str = "", limit: int = 80) -> str:
     return str(value).strip()[:limit] if value is not None else default
 
 
+def is_entity(text: str) -> bool:
+    return bool(_ENTITY.match(text))
+
+
+def is_mac(text: str) -> bool:
+    return bool(_MAC.match(_as_mac(text)))
+
+
+def is_time(text: str) -> bool:
+    return bool(_TIME.match(text[:5]))
+
+
+def _as_mac(text: str) -> str:
+    return text.lower().replace("-", ":")
+
+
 def _entity(value: Any) -> str:
     value = _text(value, limit=255)
-    return value if _ENTITY.match(value) else ""
+    return value if is_entity(value) else ""
 
 
 def _entities(value: Any) -> list[str]:
@@ -87,7 +103,7 @@ def _number(value: Any, default: float, low: float, high: float) -> float:
 
 def _time(value: Any, default: str) -> str:
     value = _text(value)[:5]
-    return value if _TIME.match(value) else default
+    return value if is_time(value) else default
 
 
 def _dicts(value: Any) -> list[dict[str, Any]]:
@@ -125,8 +141,7 @@ def _signs(value: Any) -> list[Sign]:
 
 
 def _macs(value: Any) -> list[str]:
-    out = [item.lower().replace("-", ":") for item in _texts(value)]
-    return [item for item in out if _MAC.match(item)]
+    return [_as_mac(item) for item in _texts(value) if is_mac(item)]
 
 
 @dataclass

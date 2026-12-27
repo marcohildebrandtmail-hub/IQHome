@@ -1,8 +1,8 @@
-/* IQHome 0.2.1 · Regeln: who lives here, and which signs mean what */
+/* IQHome 0.2.2 · Regeln: who lives here, and which signs mean what */
 import {
   box, chooseFrom, entityList, field, members, more, oneEntity, signList,
-} from "./iqhome-form.js?v=0.2.1";
-import { completeSettings, escapeHtml, icon, parseSettings } from "./iqhome-utils.js?v=0.2.1";
+} from "./iqhome-form.js?v=0.2.2";
+import { clockSeconds, completeSettings, dayLabel, escapeHtml, icon, parseSettings } from "./iqhome-utils.js?v=0.2.2";
 
 const MOTION = ["binary_sensor"];
 const number = (min, step = 1) => ({ type: "number", attrs: `min="${min}" step="${step}" inputmode="decimal"` });
@@ -180,16 +180,25 @@ function sections(panel) {
           `<h4>${escapeHtml(person.name || "Person")} ist da, wenn</h4>${signList(panel, `${kind}.${i}.old_signs`, "Helfer suchen")}`)).join("")}`,
     }],
     ["backup", {
-      icon: "mdi:tray-arrow-down", title: "Einstellungen sichern und einlesen", meta: "alles in einem Text",
+      icon: "mdi:tray-arrow-down", title: "Einstellungen sichern und einlesen", meta: "alles in einem Text, auch frühere Fassungen",
       body: () => `<h4>Sichern</h4><p class="meta">Enthält Namen, Geräte und Adressen eurer Handys. Bitte nicht öffentlich teilen.</p>
         <textarea id="backup-out" readonly aria-label="Eure Einstellungen">${escapeHtml(JSON.stringify(d, null, 1))}</textarea>
         <div class="btn-row"><button class="btn" id="backup-copy">${icon("mdi:content-copy")} Kopieren</button></div>
         <h4>Einlesen</h4><p class="meta">Text einfügen oder Datei wählen. Gespeichert wird erst, wenn du danach auf „Speichern“ tippst.</p>
         <textarea id="backup-in" aria-label="Einstellungen einfügen" placeholder="Hier einfügen" autocapitalize="off" spellcheck="false"></textarea>
         <div class="btn-row"><button class="btn btn-primary" id="backup-read">Einlesen</button>
-        <label class="btn">${icon("mdi:file-outline")} Datei wählen<input id="backup-file" type="file" accept=".json,application/json,text/plain" hidden></label></div>`,
+        <label class="btn">${icon("mdi:file-outline")} Datei wählen<input id="backup-file" type="file" accept=".json,application/json,text/plain" hidden></label></div>
+        <h4>Frühere Fassungen</h4><p class="meta">IQHome hebt auf, was vor den letzten fünf Änderungen galt. Auch hier wird erst mit „Speichern“ etwas ersetzt.</p>
+        <div class="btn-row">${versionsHtml(panel._versions)}</div>`,
     }],
   ];
+}
+
+export function versionsHtml(versions) {
+  if (!versions) return `<button class="btn" id="versions-show">${icon("mdi:history")} Anzeigen</button>`;
+  if (!versions.length) return '<p class="meta">Noch keine, seit dieser Fassung wurde nichts geändert.</p>';
+  return versions.map((item, index) =>
+    `<button class="btn" data-version="${index}">${icon("mdi:history")} ${dayLabel(item.saved_at)}, ${clockSeconds(item.saved_at)} Uhr</button>`).join("");
 }
 
 export function renderRules(panel) {
@@ -208,6 +217,15 @@ function readBackup(panel, text) {
   panel._toast("Eingelesen. Bitte ansehen und dann speichern.");
 }
 
+async function showVersions(panel) {
+  try {
+    panel._versions = (await panel._hass.callWS({ type: "iqhome/config/versions" })).versions;
+    panel._render();
+  } catch (err) {
+    panel._toast(err?.message || String(err), true);
+  }
+}
+
 export function bindRules(panel, root) {
   root.querySelector("#backup-copy")?.addEventListener("click", async () => {
     const out = root.querySelector("#backup-out");
@@ -219,6 +237,10 @@ export function bindRules(panel, root) {
       panel._toast(document.execCommand("copy") ? "Kopiert" : "Bitte von Hand kopieren, der Text ist markiert");
     }
   });
+  root.querySelector("#versions-show")?.addEventListener("click", () => showVersions(panel));
+  root.querySelectorAll("[data-version]").forEach((el) =>
+    el.addEventListener("click", () =>
+      readBackup(panel, JSON.stringify(panel._versions[Number(el.dataset.version)].config))));
   root.querySelector("#backup-read")?.addEventListener("click", () =>
     readBackup(panel, root.querySelector("#backup-in").value));
   root.querySelector("#backup-file")?.addEventListener("change", async (event) => {

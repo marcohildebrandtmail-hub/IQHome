@@ -5,7 +5,7 @@ import { groupMeta } from "../../custom_components/iqhome/frontend/iqhome-device
 import { TOPICS, entriesHtml, recordHtml, renderCompare, scoreText, verdictOf } from "../../custom_components/iqhome/frontend/iqhome-history.js";
 import { companionHtml, guestText, realHtml, renderStart, stepsHtml, withoutSigns } from "../../custom_components/iqhome/frontend/iqhome-start.js";
 
-import { renderRules } from "../../custom_components/iqhome/frontend/iqhome-rules.js";
+import { renderRules, versionsHtml } from "../../custom_components/iqhome/frontend/iqhome-rules.js";
 import { newCar, newPerson } from "../../custom_components/iqhome/frontend/iqhome-utils.js";
 
 const FOLDER = new URL("../../custom_components/iqhome/", import.meta.url);
@@ -21,7 +21,7 @@ const gast = { ...anna, id: "gast", name: "Gast", state: "weg", place: "unterweg
 
 function state(extra = {}) {
   return {
-    version: "0.2.1", ready: true, revision: 0, old_states: { house: "zu_hause" },
+    version: "0.2.2", ready: true, revision: 0, old_states: { house: "zu_hause" },
     house: { state: "zu_hause", since: ts, why: "", walk_since: null },
     persons: [anna], guests: [gast],
     children: [], companions: [], last_change: null,
@@ -192,4 +192,11 @@ test("every box of the rules can be drawn", () => {
   assert.match(html, /data-member="cars\.0\.drivers" value="anna" checked/);
   assert.match(html, /Gelernt: Heim, 1 Router-Kennung\./);
   assert.match(html, /data-picker="guests\.0\.old_signs"/);
+});
+
+test("earlier settings can be chosen by their time", () => {
+  assert.match(versionsHtml(null), /id="versions-show"/);
+  assert.match(versionsHtml([]), /Noch keine/);
+  const html = versionsHtml([{ saved_at: ts, config: {} }, { saved_at: ts - 90000, config: {} }]);
+  assert.match(html, /data-version="0".*10\.01\., 20:00:00 Uhr.*data-version="1".*09\.01\., 19:00:00 Uhr/s);
 });
