@@ -1,16 +1,16 @@
-/* IQHome 0.2.0 · sidebar page, plain ES modules, no build step */
-import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.2.0";
-import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.2.0";
-import { bindForm } from "./iqhome-form.js?v=0.2.0";
+/* IQHome 0.2.1 · sidebar page, plain ES modules, no build step */
+import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.2.1";
+import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.2.1";
+import { bindForm } from "./iqhome-form.js?v=0.2.1";
 import {
   HISTORY_CSS, bindCompare, bindLog, refreshLog, renderCompare, renderLog,
-} from "./iqhome-history.js?v=0.2.0";
-import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.2.0";
-import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.2.0";
-import { clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.2.0";
+} from "./iqhome-history.js?v=0.2.1";
+import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.2.1";
+import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.2.1";
+import { clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.2.1";
 
-const FRONTEND_VERSION = "0.2.0";
-const PANEL_TAG = "iqhome-panel-0-2-0";
+const FRONTEND_VERSION = "0.2.1";
+const PANEL_TAG = "iqhome-panel-0-2-1";
 
 const TABS = {
   start: { name: "Start", icon: "mdi:home-heart", render: renderStart, bind: bindStart },

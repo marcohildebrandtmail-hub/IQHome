@@ -117,6 +117,193 @@ def test_the_phone_forgets_to_report_but_the_car_is_far_away(smart):
     assert smart.state_of("anna") == PRESENT
 
 
+# ------------------------------------------------- a phone without coordinates
+def test_a_phone_that_only_names_its_zone_leaves_and_comes_back(smart):
+    smart.zone("anna", NAME, home=True)
+    smart.zone("anna", NONE)
+    smart.run(1)
+    assert smart.state_of("anna") == PRESENT
+    smart.run(1)
+    assert (smart.state_of("anna"), smart.place_of("anna")) == (GONE, FAR)
+    assert smart.engine.memory.persons["anna"].why == "laut Handy nicht zu Hause"
+    smart.zone("anna", OTHER, "Arbeit")
+    assert smart.engine.memory.persons["anna"].why == "laut Handy in „Arbeit“"
+    smart.run(1)
+    smart.zone("anna", NONE, home=True)
+    assert smart.place_of("anna") == COMING
+    smart.zone("anna", NAME, home=True)
+    assert smart.place_of("anna") == IN_HOUSE
+
+
+def test_the_zone_alone_brings_somebody_home_without_wifi(smart):
+    smart.zone("anna", NONE)
+    smart.run(3)
+    smart.zone("anna", NONE, home=True)
+    smart.run(9)
+    assert smart.state_of("anna") == GONE  # the zone may be larger than the garden
+    smart.run(1)
+    assert (smart.state_of("anna"), smart.place_of("anna")) == (PRESENT, AT_HOUSE)
+
+
+def test_the_zone_of_a_phone_without_any_wifi_sensor(smart):
+    smart.phone("anna", None, None)
+    smart.zone("anna", None)
+    smart.engine.memory.persons["anna"].net = ""
+    smart.run(3)
+    assert smart.state_of("anna") == GONE
+    smart.zone("anna", None, home=True)
+    smart.run(1)
+    assert smart.place_of("anna") == AT_HOUSE
+
+
+def test_our_router_is_believed_more_than_a_zone(smart):
+    smart.phone("anna", ROUTER, None)
+    smart.zone("anna", ROUTER)
+    smart.run(29)
+    assert smart.place_of("anna") == IN_HOUSE
+    assert "nicht zu Hause" in smart.engine.memory.persons["anna"].odd
+    smart.run(5)  # but a phone may also forget to report that the WLAN is gone
+    assert smart.state_of("anna") == GONE
+
+
+def test_a_hotspot_with_our_name_and_a_phone_that_only_names_its_zone(smart):
+    smart.zone("anna", NAME, home=True)
+    smart.zone("anna", NAME)
+    smart.run(29)
+    assert smart.state_of("anna") == PRESENT  # confirmed at home, the zone may be wrong
+    smart.run(5)
+    assert smart.state_of("anna") == GONE
+    assert "Hotspot" in smart.engine.memory.persons["anna"].odd
+    smart.zone("anna", NAME, home=True)
+    assert smart.place_of("anna") == IN_HOUSE
+
+
+def test_who_drives_along_is_still_in_the_zone_for_a_while(smart):
+    for person_id in ("anna", "ben"):
+        smart.zone(person_id, NAME, home=True)
+    smart.run(20)
+    smart.change("ben", car="Blaues Auto")
+    for person_id in ("anna", "ben"):
+        smart.change(person_id, network=NONE)
+    smart.wait(45)
+    assert smart.state_of("anna") == GONE
+    smart.zone("anna", NONE, home=True)  # the zone is larger than the garden
+    smart.run(8)
+    assert smart.state_of("anna") == GONE
+    smart.zone("anna", NONE)
+    smart.run(30)
+    assert smart.texts("person")[2:] == ["Ben ist weg", "Anna ist weg"]
+
+
+def test_a_phone_that_never_told_a_position_is_like_one_without_the_app():
+    house = House(config=SMART)
+    for person_id in ("anna", "ben"):
+        house.engine.memory.persons[person_id].position_at = None
+        house.phone(person_id, NONE, None)
+    house.run(9)
+    assert house.state == HOME
+    house.run(2)
+    assert (house.state, house.state_of("anna")) == (AWAY, GONE)
+    house.run(60)
+    assert house.engine.memory.persons["anna"].why == "nicht mehr im WLAN"
+
+
+# ------------------------------------------------------------------ silence
+def test_an_old_position_does_not_count_forever(smart):
+    smart.change("anna", network=NONE)
+    smart.run(5 * 60, every=5)
+    assert (smart.state_of("anna"), smart.engine.memory.persons["anna"].odd) == (PRESENT, "")
+    smart.run(6 * 60, every=5)
+    assert smart.state_of("anna") == PRESENT
+    assert "Unsicher" in smart.engine.memory.persons["anna"].odd
+    smart.run(65, every=5)
+    memory = smart.engine.memory.persons["anna"]
+    assert (memory.state, memory.odd) == (GONE, "")
+    assert memory.why == "seit 12 Std. kein WLAN und kein neuer Standort"
+    smart.run(60 * 24, every=10)
+    assert (memory.state, memory.why) == (
+        GONE, "seit 12 Std. kein WLAN und kein neuer Standort"
+    )
+
+
+def test_a_position_that_disappears_does_not_count_forever(smart):
+    smart.phone("anna", NONE, 20)
+    smart.phone("anna", NONE, None)
+    smart.run(11 * 60, every=5)
+    assert smart.state_of("anna") == PRESENT
+    smart.run(65, every=5)
+    assert smart.state_of("anna") == GONE
+    smart.phone("anna", NONE, None)
+    assert "kein neuer Standort" in smart.engine.memory.persons["anna"].why
+
+
+def test_a_whole_day_in_the_garden_without_wifi(smart):
+    for _ in range(4):
+        smart.phone("anna", NONE, 40)
+        smart.run(6 * 60, every=5)
+    assert (smart.state_of("anna"), smart.place_of("anna")) == (PRESENT, AT_HOUSE)
+
+
+def test_a_new_position_after_the_silence_brings_the_person_back(smart):
+    smart.change("anna", network=NONE)
+    smart.run(13 * 60, every=5)
+    assert smart.state_of("anna") == GONE
+    smart.phone("anna", NONE, 20)
+    smart.run(1)
+    assert (smart.state_of("anna"), smart.place_of("anna")) == (PRESENT, AT_HOUSE)
+
+
+def test_another_wifi_with_an_old_position_is_not_home(smart):
+    smart.change("anna", network=OTHER)
+    smart.run(115, every=5)
+    assert smart.state_of("anna") == PRESENT
+    assert "Unsicher" in smart.engine.memory.persons["anna"].odd
+    smart.run(10, every=5)
+    assert smart.state_of("anna") == GONE
+    assert "anderen WLAN" in smart.engine.memory.persons["anna"].why
+
+
+def test_the_wifi_of_the_neighbours_seen_from_the_garden(smart):
+    smart.change("anna", network=OTHER)
+    smart.phone("anna", OTHER, 60)  # told its position from there: only silence counts
+    smart.run(11 * 60, every=5)
+    assert smart.state_of("anna") == PRESENT
+
+
+def test_the_silence_starts_anew_when_somebody_is_seen_at_the_door(smart):
+    smart.change("anna", network=NONE)
+    smart.run(11 * 60, every=5)
+    smart.change("anna", here="Empfänger")
+    smart.change("anna", here="")
+    smart.run(11 * 60, every=5)
+    assert smart.state_of("anna") == PRESENT
+
+
+def test_the_silence_survives_a_restart(smart):
+    smart.change("anna", network=NONE)
+    smart.run(10 * 60, every=5)
+    smart.engine = Engine(
+        smart.engine.config, Memory.from_dict(json.loads(json.dumps(smart.engine.memory.to_dict())))
+    )
+    smart.change("anna", position_at=None)  # the restored position looks new, but is not
+    smart.run(110, every=5)
+    assert smart.state_of("anna") == PRESENT
+    smart.run(20, every=5)
+    assert smart.state_of("anna") == GONE
+
+
+def test_an_update_does_not_make_an_old_silence_count_at_once(smart):
+    smart.change("anna", network=NONE)
+    smart.run(20 * 60 / 2, every=5)
+    memory = smart.engine.memory.persons["anna"]
+    memory.position_at = None  # as version 0.2.0 left it
+    memory.wifi_lost_at -= 40 * 3600
+    memory.since = memory.place_since = memory.wifi_lost_at
+    smart.change("anna", position_at=None)
+    smart.run(11 * 60, every=5)
+    assert smart.state_of("anna") == PRESENT
+
+
 # ------------------------------------------------------------------ hotspot
 def test_same_wifi_name_far_away_does_not_open_the_house(smart):
     """A hotspot with the name of the home WLAN, 22 km away."""
@@ -466,6 +653,13 @@ def test_evidence_in_words(smart):
         "im Auto (Rotes Auto)",
     ]
     assert evidence(PersonSignals(), now) == []
+    for signals, text, good in (
+        (PersonSignals(outside=True), "nicht zu Hause", False),
+        (PersonSignals(outside=True, zone="Arbeit"), "in „Arbeit“", False),
+        (PersonSignals(distance_m=0.0), "in der Zone", True),
+        (PersonSignals(distance_m=300.0), "300 m", None),
+    ):
+        assert evidence(signals, now) == [{"kind": "position", "text": text, "good": good}]
 
 
 def test_config_used_here_is_complete():

@@ -21,7 +21,7 @@ const gast = { ...anna, id: "gast", name: "Gast", state: "weg", place: "unterweg
 
 function state(extra = {}) {
   return {
-    version: "0.2.0", ready: true, revision: 0, old_states: { house: "zu_hause" },
+    version: "0.2.1", ready: true, revision: 0, old_states: { house: "zu_hause" },
     house: { state: "zu_hause", since: ts, why: "", walk_since: null },
     persons: [anna], guests: [gast],
     children: [], companions: [], last_change: null,

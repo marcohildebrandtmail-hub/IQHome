@@ -351,6 +351,34 @@ async def test_a_restored_position_is_not_a_new_one(clock, world, entry):
     assert runtime.signals.persons["anna"].position_at is not None
 
 
+async def test_a_phone_that_only_tells_its_zone(clock, world, entry):
+    """The app can be told to send the zone only. Then there are no coordinates."""
+    persons = [
+        {**person, "location_entity": f"device_tracker.{person['id']}"}
+        for person in SETTINGS["persons"]
+    ]
+    gps = {"source_type": "gps"}
+    for person in ("anna", "ben"):
+        world.states.async_set(f"device_tracker.{person}", "home", gps)
+    await entry.runtime_data.save_config({**SETTINGS, "persons": persons})
+    await clock(1)
+    world.states.async_set(
+        "zone.arbeit", "0",
+        {
+            "friendly_name": "Arbeit", "radius": 100,
+            "latitude": world.config.latitude + 0.1, "longitude": world.config.longitude,
+        },
+    )
+    for person, zone in (("anna", "not_home"), ("ben", "Arbeit")):
+        world.states.async_set(f"sensor.{person}_wifi", "<not connected>")
+        world.states.async_set(f"device_tracker.{person}", zone, gps)
+    await clock(5)
+    anna, ben = (world.states.get(f"binary_sensor.iqhome_{p}_da") for p in ("anna", "ben"))
+    assert (anna.state, anna.attributes["grund"]) == ("off", "laut Handy nicht zu Hause")
+    assert (ben.state, ben.attributes["grund"]) == ("off", "11,1 km entfernt")
+    assert world.states.get("sensor.iqhome_haus").state == "abwesend"
+
+
 async def test_unreadable_memory_does_not_stop_iqhome(clock, world, hass_storage):
     hass_storage["iqhome.state"] = {"version": 1, "data": {"memory": {"house": "nacht"}}}
     hass_storage["iqhome.journal"] = {

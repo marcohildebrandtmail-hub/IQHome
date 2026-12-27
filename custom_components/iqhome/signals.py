@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from math import asin, cos, radians, sin, sqrt
 from typing import Any
@@ -83,7 +83,60 @@ def meters_between(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * 6371000 * asin(sqrt(min(1.0, h)))
 
 
-def read_position(state: Any, home: tuple[float, float]) -> PersonSignals:
+def _knows_zones(state: Any, get: GetState) -> bool:
+    """A router only knows its own network: its "not_home" means no WLAN, never far away."""
+    source = get(str(state.attributes.get("source") or "")) or state  # a person has a tracker
+    return source.attributes.get("source_type") == "gps"
+
+
+def _zone_distance(
+    name: str, home: tuple[float, float], zones: Iterable[Any]
+) -> tuple[float, float] | None:
+    """(distance, radius) of the zone with this name, 0 for one in our own garden."""
+    known = {}
+    for zone in zones:
+        try:
+            at = float(zone.attributes["latitude"]), float(zone.attributes["longitude"])
+            known[zone.entity_id] = (
+                _name(zone, zone.entity_id),
+                meters_between(*at, *home),
+                float(zone.attributes["radius"]),
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    garden = known["zone.home"][2] if "zone.home" in known else 0.0
+    for called, distance, radius in known.values():
+        if called == name:
+            return (0.0, 0.0) if distance <= garden else (distance, radius)
+    return None
+
+
+def _read_zone(
+    signals: PersonSignals, state: Any, home: tuple[float, float], zones: Iterable[Any]
+) -> None:
+    """The phone keeps its coordinates to itself and only names the zone it is in."""
+    if "zone.home" in (state.attributes.get("in_zones") or ()):
+        signals.distance_m = 0.0
+        return
+    signals.outside = True
+    if state.state == "not_home":
+        return
+    signals.zone = state.state
+    if (found := _zone_distance(state.state, home, zones)) is None:
+        return
+    distance, radius = found
+    if not distance:
+        signals.outside, signals.zone, signals.distance_m = False, "", 0.0
+    elif distance > radius:  # inside a zone around the whole town it would say nothing
+        signals.outside, signals.distance_m, signals.accuracy_m = False, distance, radius
+
+
+def read_position(
+    state: Any,
+    home: tuple[float, float],
+    get: GetState = lambda _entity_id: None,
+    zones: Iterable[Any] = (),
+) -> PersonSignals:
     """Only the part about the position. A sensor without a unit is not trusted."""
     signals = PersonSignals(has_position=True)
     if not _readable(state):
@@ -109,6 +162,8 @@ def read_position(state: Any, home: tuple[float, float]) -> PersonSignals:
             signals.distance_m = max(0.0, float(state.state) * factor)
         except ValueError:
             pass
+    elif _knows_zones(state, get):
+        _read_zone(signals, state, home, zones)
     return signals
 
 
@@ -165,10 +220,17 @@ def read_car(phone: Phone, cars: list[Any], get: GetState) -> str | None:
 
 
 def _read_phone(
-    phone: Phone, config: Configuration, get: GetState, home: tuple[float, float], network: Network
+    phone: Phone,
+    config: Configuration,
+    get: GetState,
+    home: tuple[float, float],
+    network: Network,
+    zones: Iterable[Any],
 ) -> PersonSignals:
     signals = (
-        read_position(get(phone.location), home) if phone.location else PersonSignals()
+        read_position(get(phone.location), home, get, zones)
+        if phone.location
+        else PersonSignals()
     )
     wifi = get(phone.wifi) if phone.wifi else None
     router = get(phone.router) if phone.router else None
@@ -182,7 +244,10 @@ def _read_phone(
 
 def _says_something(signals: PersonSignals) -> bool:
     return (
-        signals.network is not None or signals.lan is not None or signals.distance_m is not None
+        signals.network is not None
+        or signals.lan is not None
+        or signals.distance_m is not None
+        or signals.outside
     )
 
 
@@ -194,11 +259,12 @@ def read_person(
     home: tuple[float, float],
     network: Network,
     now: float,
+    zones: Iterable[Any] = (),
 ) -> PersonSignals:
     """The first phone counts, the next one only when that one reports nothing at all."""
     signals = None
     for phone in sources.phones:
-        read = _read_phone(phone, config, get, home, network)
+        read = _read_phone(phone, config, get, home, network, zones)
         if signals is None:
             signals = read
         if _says_something(read):
@@ -276,10 +342,16 @@ def _open(state: Any) -> bool | None:
     return state.state in OPEN_STATES if _readable(state) else None
 
 
-def _car_is_far(state: Any, config: Configuration, home: tuple[float, float]) -> bool:
+def _car_is_far(
+    state: Any,
+    config: Configuration,
+    get: GetState,
+    home: tuple[float, float],
+    zones: Iterable[Any],
+) -> bool:
     if not _readable(state):
         return False
-    return is_far(read_position(state, home), config.rules)
+    return is_far(read_position(state, home, get, zones), config.rules)
 
 
 def build_signals(
@@ -289,6 +361,7 @@ def build_signals(
     home: tuple[float, float],
     network: Network,
     now: float,
+    zones: Iterable[Any] = (),
 ) -> Signals:
     def on(entities: list[str]) -> dict[str, bool | None]:
         return {
@@ -310,7 +383,7 @@ def build_signals(
     return Signals(
         persons={
             person.id: read_person(
-                person, sources.get(person.id, Sources()), config, get, home, network, now
+                person, sources.get(person.id, Sources()), config, get, home, network, now, zones
             )
             for person in config.everybody()
         },
@@ -326,7 +399,7 @@ def build_signals(
         inside=inside,
         cars={car.id: any_sign(car.driving, get) for car in config.cars if car.driving},
         cars_far={
-            car.id: _car_is_far(get(car.location_entity), config, home)
+            car.id: _car_is_far(get(car.location_entity), config, get, home, zones)
             for car in config.cars
             if car.location_entity
         },
