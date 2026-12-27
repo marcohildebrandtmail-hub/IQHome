@@ -361,18 +361,20 @@ class DeviceGroup:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> DeviceGroup:
-        actions = data.get("actions") if isinstance(data.get("actions"), dict) else {}
-        icon = _text(data.get("icon"))
+        actions = data.get("actions")
+        if not isinstance(actions, dict):
+            actions = {}
+        icon, returns = _text(data.get("icon")), _text(data.get("returns"))
         return cls(
             id=_text(data.get("id")) or new_id(),
             name=_text(data.get("name")) or "Geräte",
             icon=icon if re.match(r"^mdi:[a-z0-9-]+$", icon) else "mdi:power-socket-de",
             entities=_entities(data.get("entities")),
             actions={
-                state: action if (action := actions.get(state)) in ACTIONS else "keep"
+                state: action if (action := _text(actions.get(state))) in ACTIONS else "keep"
                 for state in PLANNED_STATES
             },
-            returns=data.get("returns") if data.get("returns") in RETURNS else "none",
+            returns=returns if returns in RETURNS else "none",
             note=_text(data.get("note"), limit=200),
         )
 

@@ -2,7 +2,7 @@
 
 Lokale Home-Assistant-Integration, die an **einer einzigen Stelle** entscheidet, wer zu Hause ist und in welchem Zustand das Haus ist: **Zu Hause, Abwesend, Nacht oder Urlaub**. Mit eigener deutscher Seite in der Seitenleiste.
 
-> **Version 0.2 liest nur mit.** IQHome zeigt und notiert, was es tun würde, und schaltet nichts. So lässt es sich eine Weile neben den vorhandenen Automatisierungen beobachten und mit ihnen vergleichen.
+> **IQHome liest bisher nur mit.** Es zeigt und notiert, was es tun würde, und schaltet nichts. So lässt es sich eine Weile neben den vorhandenen Automatisierungen beobachten und mit ihnen vergleichen.
 
 IQHome gehört zu [IQLight](https://github.com/marcohildebrandtmail-hub/IQLight) (Licht) und [IQAlarm](https://github.com/marcohildebrandtmail-hub/IQAlarm) (Alarm). Beide sind auf der Startseite zu sehen, bleiben aber eigene Integrationen mit eigenen Updates. IQHome läuft auch ohne sie.
 
@@ -66,7 +66,7 @@ Vor 5 Uhr zählt Aufstehen nur als kurzer Gang. Alle Zeiten und Entfernungen sin
 
 Zwei offene Fenster stören sich nicht: Gespeichert wird nur, was in diesem Fenster geändert wurde. Wurde dieselbe Einstellung inzwischen woanders geändert, fragt IQHome nach. Die letzten fünf Fassungen bleiben erhalten und lassen sich unter **Regeln → Einstellungen sichern und einlesen** zurückholen. Ist die Datei mit den Einstellungen beschädigt, nimmt IQHome beim Start diese Sicherung.
 
-Eine Datei mit `"partial": true` ergänzt beim Einlesen nur, was in ihr steht, und lässt den Rest, wie er ist.
+Eine Datei mit `"partial": true` ergänzt beim Einlesen nur, was in ihr steht, und lässt den Rest, wie er ist. Das gilt auch innerhalb einer Person oder einer Gruppe: Was den gleichen Namen hat, wird ergänzt, nicht ersetzt. Passt ein Teil der Datei nicht, sagt die Seite welcher, und übernimmt nichts.
 
 ## Entitäten und Aktionen
 
@@ -79,6 +79,85 @@ Eine Datei mit `"partial": true` ergänzt beim Einlesen nur, was in ihr steht, u
 
 Aktionen: `iqhome.good_night`, `iqhome.good_morning`, `iqhome.set_guest`, `iqhome.end_vacation`. `set_guest` nimmt auf Wunsch einen Tag, bis zu dem der Besuch bleibt. Alle ändern nur, was IQHome denkt. Auslösen darf sie, wer `sensor.iqhome_haus` steuern darf: der ganze Haushalt, aber kein Benutzer, der nur lesen darf. Die Seite selbst ist für Administratoren.
 
+Läuft Home Assistant auf Englisch, heißen neue Entitäten `sensor.iqhome_house` und `binary_sensor.iqhome_guests`. Vorhandene behalten ihren Namen.
+
+### Beispiele für Automatisierungen
+
+IQHome schaltet selbst nichts, deine Automatisierungen können sich aber schon nach ihm richten. Der Zustand des Hauses ist dafür besser als eine einzelne Person, denn er kennt auch Besuch und Bewegung im Haus.
+
+Eine Nachricht, wenn niemand mehr da ist und ein Fenster offen steht:
+
+```yaml
+alias: Fenster offen, niemand da
+triggers:
+  - trigger: state
+    entity_id: sensor.iqhome_haus
+    to: abwesend
+conditions:
+  - condition: state
+    entity_id: binary_sensor.fenster_kueche
+    state: "on"
+actions:
+  - action: notify.notify
+    data:
+      message: "Das Küchenfenster ist noch offen ({{ state_attr('sensor.iqhome_haus', 'grund') }})."
+```
+
+Ein Taster am Bett, der die Nacht beginnt:
+
+```yaml
+alias: Gute Nacht am Bett
+triggers:
+  - trigger: state
+    entity_id: input_button.gute_nacht
+actions:
+  - action: iqhome.good_night
+```
+
+Besuch bis zu einem festen Tag:
+
+```yaml
+alias: Besuch bis übermorgen
+triggers:
+  - trigger: state
+    entity_id: input_button.besuch
+actions:
+  - action: iqhome.set_guest
+    data:
+      present: true
+      until: "{{ (now() + timedelta(days=2)).date() }}"
+```
+
+## Was IQHome nicht wissen kann
+
+- **Das Handy ist die Person.** Bleibt es zu Hause liegen, gilt die Person als da. Wer kein Handy hat, zählt nur über einen anderen Sensor, zum Beispiel ein Kind über seine Schlafzeichen.
+- **Ein Handy mit App, das zu Hause ausgeht,** meldet sich nicht ab. Die Person bleibt da, bis das Handy wieder etwas sagt oder du es auf der Startseite korrigierst.
+- **Der Standort kommt vom Handy.** Schickt es ihn selten, merkt IQHome das Heimkommen und Wegfahren später. Im Auto hilft das Bluetooth.
+- **Urlaub** braucht Handys, die ihre Entfernung oder Koordinaten senden, und zwar von allen Personen.
+- **Türen und Alarm** schaltet IQHome nicht. Bis es das kann, ist sein Zustand kein Ersatz für eine Alarmanlage.
+
+## Hilfe bei Problemen
+
+| Was du siehst | Was hilft |
+|---|---|
+| Jemand ist da oder weg, und es stimmt nicht | Auf der Startseite die Person antippen. Dort steht, welches Zeichen den Ausschlag gibt. „Stimmt nicht“ korrigiert es, bis die Zeichen etwas Neues sagen |
+| „noch kein Handy gewählt“ oder ein Hinweis auf einen fehlenden Sensor | Unter **Regeln** das Handy wählen und den genannten Sensor in der App einschalten: **Einstellungen → Companion App → Sensoren verwalten** |
+| Im Protokoll steht „Zeichen nicht lesbar“ | Die Bedingung passt nicht zu dem, was die Entität meldet. Unter **Regeln** ansehen |
+| Die Seite bleibt nach einem Update leer oder alt | Den Browser neu laden, am Handy die App ganz schließen und wieder öffnen |
+| Home Assistant meldet, dass die Einstellungen nicht lesbar sind | Eine Sicherung von Home Assistant einspielen, oder IQHome entfernen und neu hinzufügen |
+
+Für eine Fehlermeldung gibt es unter **Einstellungen → Geräte & Dienste → IQHome** im Menü mit den drei Punkten **Diagnosedaten herunterladen**. In der Datei stehen Einstellungen, Zustand und die letzten 300 Einträge aus dem Protokoll. Namen, WLAN, Adressen und Entitäten sind darin durch Nummern ersetzt. Bitte trotzdem kurz ansehen, bevor du sie weitergibst. Fehler meldest du unter [Issues](https://github.com/marcohildebrandtmail-hub/IQHome/issues).
+
+**Debug-Protokoll aktivieren** im selben Menü schreibt jeden Eintrag zusätzlich in das Protokoll von Home Assistant. Dort stehen auch Namen.
+
+## Entfernen
+
+1. Wer sie behalten will, sichert zuerst die Einstellungen: **Regeln → Einstellungen sichern und einlesen**.
+2. **Einstellungen → Geräte & Dienste → IQHome**, im Menü mit den drei Punkten **Löschen**. Damit verschwinden die Seite, die Entitäten, alle Einstellungen und das Protokoll.
+3. Bietet Home Assistant dabei an, auch die Dateien zu entfernen, **Deinstallieren** wählen. Sonst IQHome danach im Marketplace deinstallieren. Zum Schluss neu starten.
+
+Automatisierungen, die Entitäten oder Aktionen von IQHome verwenden, laufen danach nicht mehr richtig.
+
 ## Datenschutz
 
 Alles bleibt in Home Assistant. IQHome fragt keinen Dienst im Internet ab. Namen, WLAN und Geräte stehen nur in den eigenen Einstellungen, nie im Code. Die gesicherten Einstellungen enthalten Namen, WLAN und Adressen von Handys, also nicht öffentlich teilen.
@@ -88,12 +167,13 @@ Alles bleibt in Home Assistant. IQHome fragt keinen Dienst im Internet ab. Namen
 Mit Python 3.14 und Node 24:
 
 ```bash
-python -m pip install ruff "pytest-homeassistant[bluetooth]"
+python -m pip install ruff mypy "pytest-homeassistant[bluetooth]"
 constraints=$(python -c "import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / 'package_constraints.txt')")
 python -m pip install -c "$constraints" home-assistant-frontend hassil home-assistant-intents habluetooth
 python -m ruff check .
+python -m mypy
 python -m pytest -q
 node --test tests/frontend/*.test.mjs
 ```
 
-Ein neuer Stand braucht dieselbe Versionsnummer in `manifest.json`, `const.py` und den Dateien in `frontend/`, ein Test prüft das. Kommt sie auf `main` an und sind alle Tests grün, entsteht das Release von selbst. Getestet wird mit der ältesten Version von Home Assistant aus `hacs.json` und mit der neuesten.
+Die Versionsnummer steht nur in `manifest.json`. Kommt eine neue auf `main` an und sind alle Tests grün, entsteht das Release von selbst. Getestet wird mit der ältesten Version von Home Assistant aus `hacs.json` und mit der neuesten.

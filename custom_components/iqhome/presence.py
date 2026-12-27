@@ -358,28 +358,15 @@ def _outside(
     around: Around,
     ts: float,
 ) -> Verdict:
+    """The phone is not in our WLAN: what do all the other signs say?"""
     gone = mem.state == GONE
-    distance = signals.distance_m
-    where = _where(signals)
     far = is_far(signals, rules)
     # Who goes out of the door is seen there too. That is neither staying nor coming back.
     new = (mem.here_since or ts) > (mem.since or 0.0) if gone else not signals.car
     if signals.here and not far and new:
         return Verdict(AT_HOUSE, f"an der Tür erkannt ({signals.here})")
-
     if far:
-        away = f"laut Handy {where}" if signals.outside else f"{where} entfernt"
-        if gone:
-            return Verdict(FAR, away)
-        if signals.car:
-            wait = 0.0
-        elif mem.net == "out" and (_nearest(signals) or 0.0) > CLEARLY_FAR_M:
-            wait = min(CLEARLY_FAR_SECONDS, rules.away_minutes * 60)
-        else:
-            wait = rules.away_minutes * 60
-        if ts - (mem.far_since or ts) >= wait:
-            return Verdict(FAR, away + (", im Auto" if signals.car else ""))
-        return Verdict(None, f"{away}, wird noch geprüft")
+        return _far_away(mem, signals, rules, ts)
 
     here_now = (
         at_house(signals, rules)
@@ -390,52 +377,86 @@ def _outside(
         if why := _left_by_car(person_id, mem, signals, around, ts):
             mem.left_by_car_at = ts
             return Verdict(FAR, why)
-
-    if distance is None:
-        lost = mem.wifi_lost_at
-        # A phone that never told a position is like one without the app.
-        blind = not signals.has_position or mem.position_at is None
-        if blind and mem.net == "out" and lost is not None:
-            if ts - lost >= rules.network_minutes * 60:
-                return Verdict(FAR, "nicht mehr im WLAN")
-            return Verdict(None, "gerade nicht im WLAN")
-        if gone:
-            return Verdict(None, mem.why)
-        if mem.net == "out":
-            return Verdict(None, "WLAN ist weg, der Ort fehlt noch")
-        return Verdict(None, "das Handy meldet gerade nichts")
-
+    if signals.distance_m is None:
+        return _no_position(mem, signals, rules, ts)
     if gone:
-        # Right after leaving the position is still the one at home.
-        if signals.position_at is None or signals.position_at <= (mem.since or 0.0):
-            return Verdict(None, mem.why)
-        if (
-            mem.near_since is not None
-            and not signals.car
-            and ts - mem.near_since >= STAY_SECONDS
-        ):
-            return Verdict(AT_HOUSE, f"am Haus angekommen ({where}), noch ohne WLAN")
-        # Without coordinates the zone is all there is. It may be large, and who just left is
-        # still in it for a while.
-        wait = STAY_SECONDS if mem.net != "out" else rules.network_minutes * 60
-        if (
-            mem.zone_since is not None
-            and not signals.car
-            and ts - max(mem.zone_since, mem.since or 0.0) >= wait
-        ):
-            return Verdict(AT_HOUSE, "laut Handy wieder zu Hause, noch ohne WLAN")
-        if (
-            around.arrival_at is not None
-            and 0 <= ts - around.arrival_at <= ARRIVAL_SECONDS
-            and mem.place == COMING
-            and around.arrival_at >= (mem.place_since or ts)
-            and distance <= ARRIVAL_M
-        ):
-            return Verdict(AT_HOUSE, f"am Haus angekommen ({around.arrival})")
-        if not mem.was_far:
-            return Verdict(None, mem.why)
-        return Verdict(COMING, f"nur noch {where} entfernt" if distance else "schon in der Nähe")
+        return _coming_back(mem, signals, signals.distance_m, rules, around, ts)
+    return _still_there(mem, signals, signals.distance_m, here_now, rules)
 
+
+def _far_away(mem: PersonMemory, signals: PersonSignals, rules: Rules, ts: float) -> Verdict:
+    where = _where(signals)
+    away = f"laut Handy {where}" if signals.outside else f"{where} entfernt"
+    if mem.state == GONE:
+        return Verdict(FAR, away)
+    if signals.car:
+        wait = 0.0
+    elif mem.net == "out" and (_nearest(signals) or 0.0) > CLEARLY_FAR_M:
+        wait = min(CLEARLY_FAR_SECONDS, rules.away_minutes * 60)
+    else:
+        wait = rules.away_minutes * 60
+    if ts - (mem.far_since or ts) >= wait:
+        return Verdict(FAR, away + (", im Auto" if signals.car else ""))
+    return Verdict(None, f"{away}, wird noch geprüft")
+
+
+def _no_position(mem: PersonMemory, signals: PersonSignals, rules: Rules, ts: float) -> Verdict:
+    lost = mem.wifi_lost_at
+    # A phone that never told a position is like one without the app.
+    blind = not signals.has_position or mem.position_at is None
+    if blind and mem.net == "out" and lost is not None:
+        if ts - lost >= rules.network_minutes * 60:
+            return Verdict(FAR, "nicht mehr im WLAN")
+        return Verdict(None, "gerade nicht im WLAN")
+    if mem.state == GONE:
+        return Verdict(None, mem.why)
+    if mem.net == "out":
+        return Verdict(None, "WLAN ist weg, der Ort fehlt noch")
+    return Verdict(None, "das Handy meldet gerade nichts")
+
+
+def _coming_back(
+    mem: PersonMemory,
+    signals: PersonSignals,
+    distance: float,
+    rules: Rules,
+    around: Around,
+    ts: float,
+) -> Verdict:
+    """Somebody who was away is near the house, but not in our WLAN yet."""
+    where = _where(signals)
+    # Right after leaving the position is still the one at home.
+    if signals.position_at is None or signals.position_at <= (mem.since or 0.0):
+        return Verdict(None, mem.why)
+    if mem.near_since is not None and not signals.car and ts - mem.near_since >= STAY_SECONDS:
+        return Verdict(AT_HOUSE, f"am Haus angekommen ({where}), noch ohne WLAN")
+    # Without coordinates the zone is all there is. It may be large, and who just left is
+    # still in it for a while.
+    wait = STAY_SECONDS if mem.net != "out" else rules.network_minutes * 60
+    if (
+        mem.zone_since is not None
+        and not signals.car
+        and ts - max(mem.zone_since, mem.since or 0.0) >= wait
+    ):
+        return Verdict(AT_HOUSE, "laut Handy wieder zu Hause, noch ohne WLAN")
+    if (
+        around.arrival_at is not None
+        and 0 <= ts - around.arrival_at <= ARRIVAL_SECONDS
+        and mem.place == COMING
+        and around.arrival_at >= (mem.place_since or ts)
+        and distance <= ARRIVAL_M
+    ):
+        return Verdict(AT_HOUSE, f"am Haus angekommen ({around.arrival})")
+    if not mem.was_far:
+        return Verdict(None, mem.why)
+    return Verdict(COMING, f"nur noch {where} entfernt" if distance else "schon in der Nähe")
+
+
+def _still_there(
+    mem: PersonMemory, signals: PersonSignals, distance: float, here_now: bool, rules: Rules
+) -> Verdict:
+    """Somebody who is at home lost the WLAN, and nothing says that they left."""
+    where = _where(signals)
     if (
         mem.place == AT_HOUSE
         and mem.place_since == mem.since
@@ -453,6 +474,7 @@ def _outside(
     if mem.place == IN_HOUSE and mem.net != "out":
         return Verdict(None, "WLAN unbekannt, laut Ortung am Haus")
     return Verdict(AT_HOUSE, "WLAN ist weg, aber nichts spricht fürs Wegfahren")
+
 
 
 def _silent(mem: PersonMemory, rules: Rules, ts: float) -> tuple[float, str]:

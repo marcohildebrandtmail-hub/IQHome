@@ -11,16 +11,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import AWAY, HOME, HOUSE_STATES, NIGHT, VACATION
+from .const import HOUSE_STATES
 from .entity import IQHomeEntity
 from .runtime import IQHomeRuntime
 
-ICONS = {
-    HOME: "mdi:home-heart",
-    AWAY: "mdi:home-export-outline",
-    NIGHT: "mdi:weather-night",
-    VACATION: "mdi:palm-tree",
-}
+# Nothing is asked for, everything comes from the runtime.
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -40,10 +36,6 @@ class IQHomeHouseSensor(IQHomeEntity, SensorEntity):
     @property
     def native_value(self) -> str:
         return self.runtime.engine.memory.house
-
-    @property
-    def icon(self) -> str:
-        return ICONS[self.runtime.engine.memory.house]
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

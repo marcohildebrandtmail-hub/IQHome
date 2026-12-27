@@ -30,11 +30,11 @@ from .store import IQHomeStore
 from .websocket_api import get_runtime, register
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-STATIC_URL = f"/{DOMAIN}_static"
+# A new version has a new address, so no browser goes on using old files.
+STATIC_URL = f"/{DOMAIN}_static/{VERSION}"
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    hass.data.setdefault(DOMAIN, {})
     await hass.http.async_register_static_paths(
         [StaticPathConfig(STATIC_URL, str(Path(__file__).parent / "frontend"), False)]
     )
@@ -47,7 +47,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     runtime = IQHomeRuntime(hass, entry)
     await runtime.start()
     entry.runtime_data = runtime
-    hass.data[DOMAIN]["runtime"] = runtime
     panel_registered = False
     try:
         await panel_custom.async_register_panel(
@@ -56,7 +55,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             webcomponent_name=PANEL_WEBCOMPONENT,
             sidebar_title=NAME,
             sidebar_icon="mdi:home-heart",
-            module_url=f"{STATIC_URL}/iqhome-panel.js?v={VERSION}",
+            module_url=f"{STATIC_URL}/iqhome-panel.js",
             require_admin=True,
             config_panel_domain=DOMAIN,
         )
@@ -66,7 +65,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if panel_registered:
             frontend.async_remove_panel(hass, DOMAIN)
         await runtime.stop()
-        hass.data[DOMAIN].pop("runtime", None)
         raise
     runtime.publish()
     return True
@@ -77,7 +75,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     await entry.runtime_data.stop()
     frontend.async_remove_panel(hass, DOMAIN)
-    hass.data[DOMAIN].pop("runtime", None)
     return True
 
 

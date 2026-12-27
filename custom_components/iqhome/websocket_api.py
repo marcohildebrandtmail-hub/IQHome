@@ -21,9 +21,17 @@ from .settings import ConflictError
 Connection = websocket_api.ActiveConnection
 
 
+def _find_runtime(hass: HomeAssistant) -> IQHomeRuntime | None:
+    """There is only one entry. While IQHome is reloaded there is no runtime."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        runtime = getattr(entry, "runtime_data", None)
+        if isinstance(runtime, IQHomeRuntime) and not runtime.stopped:
+            return runtime
+    return None
+
+
 def get_runtime(hass: HomeAssistant) -> IQHomeRuntime:
-    runtime = hass.data.get(DOMAIN, {}).get("runtime")
-    if runtime is None or runtime.stopped:
+    if (runtime := _find_runtime(hass)) is None:
         raise HomeAssistantError("IQHome ist nicht geladen")
     return runtime
 
@@ -70,8 +78,7 @@ def ws_subscribe(hass: HomeAssistant, connection: Connection, msg: dict) -> None
 
     @callback
     def push() -> None:
-        runtime = hass.data.get(DOMAIN, {}).get("runtime")
-        if runtime is None or runtime.stopped:
+        if (runtime := _find_runtime(hass)) is None:
             return
         state = runtime.snapshot()
         if msg["changes"]:

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  companionState, completeSettings, dayLabel, durationText, getPath, liveSubscription,
+  companionState, completeSettings, dayLabel, durationText, getPath, liveSubscription, rememberFocus, restoreFocus,
   joinNames, newPerson, parseSettings, removePath, searchEntities, setPath, shortList, sinceText, unassigned,
 } from "../../custom_components/iqhome/frontend/iqhome-utils.js";
 
@@ -111,8 +111,70 @@ test("a partial file adds to the settings and keeps what is there", () => {
   assert.deepEqual(full.cars[0].drivers, ["x1"]);
   assert.deepEqual(full.house.doors, ["binary_sensor.haustuer", "binary_sensor.garage"]);
   assert.deepEqual(full.house.robots, []);
-  assert.deepEqual(full.guest_signs, []);
+  assert.deepEqual(full.guest_signs, current.guest_signs);
   assert.ok(!("partial" in full));
+});
+
+test("a partial file only adds, on every level", () => {
+  const current = structuredClone(CURRENT);
+  current.openings = ["binary_sensor.kueche"];
+  current.night.bed_sensors = ["binary_sensor.bett"];
+  current.groups = [{ id: "g1", name: "Licht", entities: ["light.a"], actions: { nacht: "off" }, note: "wichtig" }];
+  current.persons = [{ ...newPerson(), id: "x1", name: "Anna", phones: ["p1"], old_signs: [{ entity_id: "input_boolean.a", test: "on", value: "" }] }];
+  const file = {
+    partial: true,
+    openings: ["binary_sensor.bad"],
+    night: { bed_sensors: ["binary_sensor.bett", "binary_sensor.bett2"] },
+    groups: [{ name: "licht", entities: ["light.b"], actions: { abwesend: "off" }, note: "" }],
+    persons: [{ name: "Anna", phones: ["p2"], old_signs: [{ entity_id: "input_boolean.a" }, { entity_id: "input_boolean.b" }] }],
+    rules: { away_minutes: 5 },
+  };
+  const full = completeSettings(parseSettings(JSON.stringify(file)), current);
+  assert.deepEqual(full.openings, ["binary_sensor.kueche", "binary_sensor.bad"]);
+  assert.deepEqual(full.night.bed_sensors, ["binary_sensor.bett", "binary_sensor.bett2"]);
+  assert.deepEqual(full.groups[0].entities, ["light.a", "light.b"]);
+  assert.deepEqual([full.groups[0].id, full.groups[0].note], ["g1", "wichtig"]);
+  assert.deepEqual(full.groups[0].actions, { abwesend: "off", nacht: "off", urlaub: "keep" });
+  assert.deepEqual(full.persons[0].phones, ["p1", "p2"]);
+  assert.deepEqual(full.persons[0].old_signs.map((sign) => sign.entity_id), ["input_boolean.a", "input_boolean.b"]);
+  assert.deepEqual(full.rules, { away_minutes: 5, night_from: "21:00" });
+  assert.deepEqual(completeSettings(parseSettings(JSON.stringify(file)), full), full); // twice changes nothing
+});
+
+test("a file with the wrong things in it is refused with a readable reason", () => {
+  for (const [data, part] of [
+    [{ persons: "Anna" }, "Personen"],
+    [{ persons: ["Anna"] }, "Personen"],
+    [{ persons: [{ name: "Anna", phones: "p1" }] }, "Personen"],
+    [{ guest_signs: ["binary_sensor.x"] }, "Zeichen für Besuch"],
+    [{ house: { doors: "binary_sensor.x" } }, "Türen, Kameras, Melder und WLAN"],
+    [{ rules: [] }, "Zeiten und Entfernungen"],
+    [{ groups: [{ name: "Licht", actions: "off" }] }, "Geräte"],
+    [{ openings: [null] }, "Fenster und Türen"],
+    [{ openings: ["binary_sensor.bad", 7] }, "Fenster und Türen"],
+    [{ persons: [{ name: "Anna", phones: [["p1"]] }] }, "Personen"],
+  ]) {
+    assert.throws(() => parseSettings(JSON.stringify(data)), new RegExp(`Teil „${part}“`), JSON.stringify(data));
+  }
+});
+
+test("the cursor stays on the same button when the page is drawn anew", () => {
+  const button = (dataset, label = null) => ({
+    tagName: "BUTTON", id: "", dataset, closest: () => null, focused: 0,
+    getAttribute: (name) => (name === "aria-label" ? label : null), focus() { this.focused += 1; },
+  });
+  const page = (...all) => ({ querySelectorAll: () => all });
+  const [first, second] = [button({ who: "anna" }), button({ who: "ben" })];
+  const place = rememberFocus(page(first, second), second);
+  const drawn = [button({ who: "anna" }), button({ who: "ben" })];
+  restoreFocus(page(...drawn), place);
+  assert.deepEqual(drawn.map((el) => el.focused), [0, 1]);
+  // A switch means something else after it was pressed, but it is still called the same.
+  const pressed = rememberFocus(page(button({ guest: "on" }, "Besuch")), button({ guest: "on" }, "Besuch"));
+  const now = button({ guest: "off" }, "Besuch");
+  restoreFocus(page(now), pressed);
+  assert.equal(now.focused, 1);
+  restoreFocus(page(), pressed); // gone: nothing happens
 });
 
 test("alarm states are translated, modes are shown as they are", () => {

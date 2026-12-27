@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from math import asin, cos, radians, sin, sqrt
-from typing import Any
+from typing import Any, TypeGuard
 
 from .const import AWAY, HOME, NIGHT, VACATION
 from .engine import Signals
@@ -70,7 +70,7 @@ class Network:
     foreign: set[str] = field(default_factory=set)
 
 
-def _readable(state: Any) -> bool:
+def _readable(state: Any) -> TypeGuard[Any]:
     return state is not None and state.state not in NOT_READABLE
 
 
@@ -95,10 +95,10 @@ def _knows_zones(state: Any, get: GetState) -> bool:
 
 def _distance(state: Any, home: tuple[float, float]) -> float | None:
     """From here to our home in meters, None without usable coordinates."""
-    at = [as_number(state.attributes.get(key)) for key in ("latitude", "longitude")]
-    if None in at or abs(at[0]) > 90 or abs(at[1]) > 180:
+    lat, lon = (as_number(state.attributes.get(key)) for key in ("latitude", "longitude"))
+    if lat is None or lon is None or abs(lat) > 90 or abs(lon) > 180:
         return None
-    return meters_between(*at, *home)
+    return meters_between(lat, lon, *home)
 
 
 def _zone_distance(
@@ -281,12 +281,12 @@ def read_person(
     seen += [
         hit
         for sign in person.network_signs
-        if (hit := test_sign(sign, get(sign.entity_id))) is not None
+        if (hit := check_sign(sign, get(sign.entity_id))) is not None
     ]
     if seen:
         signals.lan = any(seen) or bool(signals.lan)
     for sign in person.here_signs:
-        if test_sign(sign, state := get(sign.entity_id)) and (
+        if check_sign(sign, state := get(sign.entity_id)) and (
             sign.test in ("on", "off")
             or now - (_changed_at(state, "last_changed") or 0.0) < HERE_SECONDS
         ):
@@ -309,7 +309,7 @@ def _value(sign: Sign, state: Any) -> Any:
     return state.attributes.get(sign.attribute)
 
 
-def test_sign(sign: Sign, state: Any) -> bool | None:
+def check_sign(sign: Sign, state: Any) -> bool | None:
     """True or false, None while it cannot be read."""
     if not _readable(state):
         return None
@@ -335,18 +335,14 @@ def test_sign(sign: Sign, state: Any) -> bool | None:
     return number > limit if sign.test == "above" else number < limit
 
 
-# pytest collects functions called test_*, also imported ones.
-test_sign.__test__ = False
-
-
 def unusable(sign: Sign, state: Any) -> bool:
     """The entity reports something, but not what this sign needs."""
-    return _readable(state) and test_sign(sign, state) is None
+    return _readable(state) and check_sign(sign, state) is None
 
 
 def any_sign(signs: list[Sign], get: GetState) -> bool | None:
     """True if one sign is true. None if nothing is true and something is not readable."""
-    results = [test_sign(sign, get(sign.entity_id)) for sign in signs]
+    results = [check_sign(sign, get(sign.entity_id)) for sign in signs]
     if any(results):
         return True
     return None if None in results or not results else False
@@ -404,7 +400,7 @@ def build_signals(
         bed=on(night.bed_sensors),
         quiet=on(night.quiet_sensors),
         wake=on(night.wake_sensors),
-        charging={sign.person for sign in night.charging if test_sign(sign, get(sign.entity_id))},
+        charging={sign.person for sign in night.charging if check_sign(sign, get(sign.entity_id))},
         awake=any_sign(night.awake, get) is True,
         guest=any_sign(config.guest_signs, get) if config.guest_signs else False,
         children={child.id: any_sign(child.signs, get) for child in config.children},

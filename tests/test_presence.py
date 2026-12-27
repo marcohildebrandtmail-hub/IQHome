@@ -93,6 +93,36 @@ def test_the_car_tells_when_the_phone_is_not_connected_to_it(smart):
     assert smart.state == AWAY
 
 
+def test_nobody_leaves_with_somebody_who_came_back(smart):
+    smart.change("ben", car="Blaues Auto")
+    smart.change("ben", network=NONE)
+    smart.wait(45)
+    assert smart.state_of("ben") == GONE
+    smart.change("ben", here="Klingel", car="")  # recognised at the door, still without WLAN
+    assert smart.state_of("ben") == PRESENT
+    smart.engine.memory.persons["ben"].wifi_lost_at = smart.now.timestamp()
+    smart.change("anna", network=NONE)
+    smart.wait(45)
+    assert smart.state_of("anna") == PRESENT
+
+
+def test_only_who_was_far_away_can_be_on_the_way_home(smart):
+    """Right after leaving everybody is still near the house."""
+    smart.phone("anna", NONE, 2500)  # one wrong position, long before
+    smart.phone("anna", NAME, 5)
+    smart.change("ben", car="Blaues Auto")
+    for person_id in ("ben", "anna"):
+        smart.change(person_id, network=NONE)
+    smart.wait(60)
+    assert smart.state_of("anna") == GONE
+    smart.phone("anna", NONE, 240)
+    assert smart.place_of("anna") == FAR
+    smart.phone("anna", NONE, 900)
+    assert smart.place_of("anna") == FAR
+    smart.phone("anna", NONE, 240)
+    assert smart.place_of("anna") == COMING
+
+
 def test_somebody_else_takes_the_car(smart):
     """Ben drives away while Anna is in the garden for ten minutes already."""
     smart.phone("anna", NONE, 40)
@@ -476,6 +506,19 @@ def test_somebody_unknown_stays_inside(smart):
     assert smart.state == AWAY
 
 
+def test_motion_before_a_walk_from_the_garden_is_nobody_inside(smart):
+    """The WLAN was lost hours ago in the garden, not when they left."""
+    for person_id in ("anna", "ben"):
+        smart.phone(person_id, NONE, 40)
+    smart.run(60)
+    smart.motion("inside")
+    smart.run(60)
+    for person_id in ("anna", "ben"):
+        smart.phone(person_id, NONE, 900)
+    smart.run(3)
+    assert smart.state == AWAY
+
+
 def test_motion_later_does_not_bring_the_house_back(smart):
     """A burglar moves too."""
     leave(smart)
@@ -751,6 +794,15 @@ def test_a_deleted_wifi_takes_its_routers_along(smart):
     assert smart.engine.known_routers() == set()
     # Maybe only older settings were loaded, so ask once instead of never again.
     assert smart.engine.wifi_questions() == ["Nachbarn"]
+
+
+def test_other_settings_do_not_forget_the_routers(smart):
+    smart.phone("anna", NAME, 5, wifi_name="Heimnetz", router_id=STRANGE_ROUTER)
+    smart.engine.set_config(settings(smart, "Heimnetz"))
+    smart.run(65)
+    assert smart.engine.known_routers() == {STRANGE_ROUTER}
+    smart.engine.set_config(settings(smart, "Heimnetz", "Gastnetz"))
+    assert smart.engine.known_routers() == {STRANGE_ROUTER}
 
 
 def test_answers_stay_when_there_is_too_much_to_remember(smart):

@@ -16,6 +16,7 @@ from custom_components.iqhome.signals import (
     Sources,
     any_sign,
     build_signals,
+    check_sign,
     read_car,
     read_network,
     read_old_state,
@@ -23,7 +24,6 @@ from custom_components.iqhome.signals import (
     read_position,
     unusable,
 )
-from custom_components.iqhome.signals import test_sign as check_sign
 
 HOME = (52.0, 9.0)
 OURS, FOREIGN, OTHERS = "aa:bb:cc:dd:ee:ff", "ff:ff:ff:ff:ff:ff", "11:22:33:44:55:66"

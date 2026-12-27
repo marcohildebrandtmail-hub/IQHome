@@ -1,8 +1,14 @@
 """Constants for the IQHome integration."""
 
+import json
+from pathlib import Path
+
 DOMAIN = "iqhome"
 NAME = "IQHome"
-VERSION = "0.4.2"
+# The only place with the version is the manifest.
+VERSION: str = json.loads(
+    (Path(__file__).parent / "manifest.json").read_text(encoding="utf-8")
+)["version"]
 PANEL_WEBCOMPONENT = f"iqhome-panel-{VERSION.replace('.', '-')}"
 STORAGE_VERSION = 1
 # Sent to every open page when something it shows has changed.

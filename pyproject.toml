@@ -12,3 +12,16 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # respx loads httpx before Home Assistant can replace it.
 addopts = "-p no:respx"
+
+[tool.mypy]
+files = ["custom_components/iqhome"]
+python_version = "3.13"
+follow_imports = "silent"
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unreachable = true
+
+# Home Assistant 2026.12 brings its own replacement under the same name.
+[[tool.mypy.overrides]]
+module = "voluptuous.*"
+follow_imports = "skip"

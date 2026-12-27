@@ -1,8 +1,8 @@
-/* IQHome 0.4.2 · Start: how the house is right now, and why */
+/* IQHome · Start: how the house is right now, and why */
 import {
   HOUSE, PLACES, clock, companionState, dayLabel, escapeHtml, icon, joinNames, nameOf,
   shortList, sinceText,
-} from "./iqhome-utils.js?v=0.4.2";
+} from "./iqhome-utils.js";
 
 function bannerHtml(st) {
   const house = HOUSE[st.house.state] || HOUSE.zu_hause;
@@ -47,7 +47,7 @@ function setupHtml(st) {
   const out = [];
   const settings = Object.fromEntries(config.persons.map((person) => [person.id, person]));
   const blind = st.persons.filter((person) => withoutSigns(person, settings[person.id]));
-  if (blind.length) {
+  if (blind.length && st.ready) {
     out.push(notice("mdi:cellphone-remove", `${escapeHtml(joinNames(blind.map((p) => p.name)))}: Es ist noch kein Handy gewählt. So weiß IQHome nie, wo ihr seid.<br>
       <button class="btn btn-sm" data-goto="rules" data-open="persons">Handy wählen</button>`, "warn"));
   }

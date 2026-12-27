@@ -7,7 +7,7 @@ once a minute. That way a wrong state heals itself, even when a moment was misse
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -152,7 +152,7 @@ class Memory:
             return cls()
 
         def pick(target: type, source: Any) -> dict[str, Any]:
-            names = target.__dataclass_fields__
+            names = {item.name for item in fields(target)}
             return {k: v for k, v in source.items() if k in names}
 
         def children_of(key: str, target: type) -> dict[str, Any]:
@@ -637,9 +637,8 @@ class Engine:
             signals.persons.get(person.id, PersonSignals()).distance_m
             for person in self.config.persons
         ]
-        if not values or any(value is None for value in values):
-            return None
-        return min(values)
+        known = [value for value in values if value is not None]
+        return min(known) if known and len(known) == len(values) else None
 
     def _set_house(self, state: str, why: str, ts: float) -> None:
         mem = self.memory
@@ -827,7 +826,10 @@ class Engine:
         ends = minutes_of(self.config.rules.guest_ends)
         end = now.replace(hour=ends // 60, minute=ends % 60, second=0, microsecond=0)
         if until:
-            day = date.fromisoformat(until)
+            try:
+                day = date.fromisoformat(until)
+            except ValueError as err:
+                raise ValueError(f"„{until}“ ist kein Datum") from err
             if day < now.date():
                 raise ValueError("Das Datum liegt in der Vergangenheit")
             end = end.replace(year=day.year, month=day.month, day=day.day, hour=23, minute=59)
