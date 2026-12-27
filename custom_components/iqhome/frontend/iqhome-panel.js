@@ -1,16 +1,16 @@
-/* IQHome 0.4.1 · sidebar page, plain ES modules, no build step */
-import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.4.1";
-import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.4.1";
-import { bindForm } from "./iqhome-form.js?v=0.4.1";
+/* IQHome 0.4.2 · sidebar page, plain ES modules, no build step */
+import { DESIGN_CSS, LOGO } from "./iqhome-design.js?v=0.4.2";
+import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js?v=0.4.2";
+import { bindForm } from "./iqhome-form.js?v=0.4.2";
 import {
   HISTORY_CSS, bindCompare, bindLog, refreshLog, renderCompare, renderLog,
-} from "./iqhome-history.js?v=0.4.1";
-import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.4.1";
-import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.4.1";
-import { callSave, clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.4.1";
+} from "./iqhome-history.js?v=0.4.2";
+import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js?v=0.4.2";
+import { START_CSS, bindStart, renderStart } from "./iqhome-start.js?v=0.4.2";
+import { callSave, clone, escapeHtml, icon, liveSubscription } from "./iqhome-utils.js?v=0.4.2";
 
-const FRONTEND_VERSION = "0.4.1";
-const PANEL_TAG = "iqhome-panel-0-4-1";
+const FRONTEND_VERSION = "0.4.2";
+const PANEL_TAG = "iqhome-panel-0-4-2";
 
 const TABS = {
   start: { name: "Start", icon: "mdi:home-heart", render: renderStart, bind: bindStart },
@@ -65,10 +65,13 @@ class IQHomePanel extends HTMLElement {
     });
   }
 
-  /** A live update must never disturb somebody who is filling in a form. */
-  _receive(state) {
+  /**
+   * The first message holds everything, the later ones only what changed.
+   * A live update must never disturb somebody who is filling in a form.
+   */
+  _receive(changes) {
     const before = this._state;
-    this._state = state;
+    const state = this._state = { ...before, ...changes };
     if (before?.revision !== state.revision) this._versions = null;
     if (!this._dirty) this._reset();
     if (!before) {

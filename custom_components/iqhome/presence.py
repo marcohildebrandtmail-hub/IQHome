@@ -168,12 +168,18 @@ class Verdict:
 def distance_text(meters: float) -> str:
     if meters < 1000:
         return f"{round(meters)} m"
-    return f"{meters / 1000:.1f} km".replace(".", ",")
+    return f"{meters / 1000:.1f}".removesuffix(".0").replace(".", ",") + " km"
+
+
+def _roughly(meters: float) -> float:
+    """A phone is never that exact, and each new number is a line in the history."""
+    step = 50 if meters < 1000 else 500 if meters < 10_000 else 1000
+    return round(meters / step) * step
 
 
 def _where(signals: PersonSignals) -> str:
     if signals.distance_m is not None:
-        return distance_text(signals.distance_m)
+        return distance_text(_roughly(signals.distance_m))
     if signals.outside:
         return f"in „{signals.zone}“" if signals.zone else "nicht zu Hause"
     return ""
@@ -520,7 +526,7 @@ def evidence(signals: PersonSignals, ts: float) -> list[dict[str, object]]:
         text = "am Router angemeldet" if signals.lan else "nicht am Router"
         add("lan", text, signals.lan or None)
     if signals.distance_m is not None or signals.outside:
-        text = _where(signals)
+        text = _where(signals) if signals.distance_m is None else distance_text(signals.distance_m)
         if signals.distance_m == 0 and not signals.exact:
             text = "in der Zone"
         if signals.accuracy_m >= 30:

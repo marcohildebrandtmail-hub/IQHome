@@ -69,6 +69,8 @@ class IQHomeBinarySensor(IQHomeEntity, BinarySensorEntity):
 
 class PersonSensor(IQHomeBinarySensor):
     _attr_device_class = BinarySensorDeviceClass.PRESENCE
+    # They change with every step. What matters is in the log of IQHome.
+    _unrecorded_attributes = frozenset({"grund", "auffällig"})
 
     @property
     def is_on(self) -> bool | None:

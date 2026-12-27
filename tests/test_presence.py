@@ -21,7 +21,15 @@ from custom_components.iqhome.const import (
 )
 from custom_components.iqhome.engine import HOTSPOT_DAYS, MAX_LEARNED, Engine, Memory
 from custom_components.iqhome.models import Configuration
-from custom_components.iqhome.presence import NAME, NONE, OTHER, ROUTER, PersonSignals, evidence
+from custom_components.iqhome.presence import (
+    NAME,
+    NONE,
+    OTHER,
+    ROUTER,
+    PersonSignals,
+    _where,
+    evidence,
+)
 
 from .conftest import CAMERA, CONFIG, DOOR, INSIDE, SMART, House
 
@@ -765,6 +773,22 @@ def test_what_version_0_3_learned_is_taken_over():
     assert memory.learned == {"routers": {OUR_ROUTER: 3600.0}}
     assert memory.hotspots == {STRANGE_ROUTER: 1000.0}
     assert memory.take_learned_names(2000.0) == []
+
+
+@pytest.mark.parametrize(
+    ("meters", "why", "sign"),
+    [
+        (4, "0 m", "4 m"),
+        (42, "50 m", "42 m"),
+        (990, "1 km", "990 m"),
+        (3260, "3,5 km", "3,3 km"),
+        (22540, "23 km", "22,5 km"),
+    ],
+)
+def test_reasons_are_rounded_and_signs_are_exact(meters, why, sign):
+    signals = PersonSignals(distance_m=meters, has_position=True)
+    assert _where(signals) == why
+    assert evidence(signals, 0)[-1]["text"] == sign
 
 
 # --------------------------------------------------------------------- basics

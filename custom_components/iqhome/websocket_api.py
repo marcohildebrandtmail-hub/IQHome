@@ -11,6 +11,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.json import json_bytes
 
 from .const import DOMAIN, SIGNAL_UPDATE
 from .journal import TOPICS
@@ -47,7 +48,13 @@ def _answers_errors(func: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
-@websocket_api.websocket_command({vol.Required("type"): "iqhome/subscribe"})
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "iqhome/subscribe",
+        # After the first message only what changed. The page of version 0.4 wants everything.
+        vol.Optional("changes", default=False): bool,
+    }
+)
 @websocket_api.require_admin
 @callback
 def ws_subscribe(hass: HomeAssistant, connection: Connection, msg: dict) -> None:
@@ -58,11 +65,20 @@ def ws_subscribe(hass: HomeAssistant, connection: Connection, msg: dict) -> None
         connection.send_error(msg["id"], "not_loaded", str(err))
         return
 
+    # As text: some of it goes on changing in the runtime.
+    sent: dict[str, bytes] = {}
+
     @callback
     def push() -> None:
         runtime = hass.data.get(DOMAIN, {}).get("runtime")
-        if runtime is not None and not runtime.stopped:
-            connection.send_message(websocket_api.event_message(msg["id"], runtime.snapshot()))
+        if runtime is None or runtime.stopped:
+            return
+        state = runtime.snapshot()
+        if msg["changes"]:
+            texts = {key: json_bytes(value) for key, value in state.items()}
+            state = {key: state[key] for key, text in texts.items() if sent.get(key) != text}
+            sent.update(texts)
+        connection.send_message(websocket_api.event_message(msg["id"], state))
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_UPDATE, push)
     connection.send_result(msg["id"])
