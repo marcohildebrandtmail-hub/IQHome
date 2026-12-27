@@ -1,4 +1,4 @@
-/* IQHome 0.3.0 · helpers without a page, all testable with Node */
+/* IQHome 0.4.0 · helpers without a page, all testable with Node */
 
 export const HOUSE = {
   zu_hause: { name: "Zu Hause", icon: "mdi:home-heart" },

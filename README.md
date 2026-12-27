@@ -37,7 +37,7 @@ Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür
 - **Handy mit der Home-Assistant-App:** Du wählst nur das Handy, IQHome sucht sich die Sensoren selbst. Fehlt ein nützlicher, sagt die Startseite, welchen du in der App einschalten kannst.
 - **Handy, das nur die Zone sendet:** Das lässt sich in der App so einstellen. Dann ist die Zone „Zuhause“ die Grenze, und Garten oder Nachbarschaft unterscheidet IQHome nur mit Koordinaten. Auch der Urlaub beginnt dann nicht von selbst. Ganz ohne Standort zählt das Handy wie eines ohne App.
 - **Handy ohne App:** IQHome erkennt es an seiner Adresse (MAC) im WLAN, zum Beispiel über die Integration FRITZ!Box Tools. Sie bleibt gleich, auch wenn die IP wechselt.
-- **Euer WLAN:** Name und Router lernt IQHome von selbst, wenn ein Handy eine Stunde am Haus verbunden ist. Ein Router, der weit weg auftaucht, ist ein Hotspot und zählt nie.
+- **Euer WLAN:** Ist ein Handy 10 Minuten am Haus in einem neuen WLAN, fragt die Startseite einmal, ob es eures ist. So zählt nie das WLAN der Nachbarn. Unter **Regeln** kannst du Namen ergänzen und löschen. Die Router dazu lernt IQHome in etwa einer Stunde von selbst. Einer, der weit weg auftaucht, ist ein Hotspot und zählt nie.
 - **Bewegung im leeren Haus:** Sind alle weg und drinnen bewegt sich trotzdem jemand, gilt das Haus erst nach 30 Minuten Ruhe als leer. Solange ein Saugroboter fährt, zählt Bewegung nicht.
 - **Neustart:** Nicht erreichbare Sensoren bedeuten nie „weg“, „ruhig“ oder „aufgestanden“. IQHome merkt sich den letzten Stand.
 

@@ -50,6 +50,10 @@ def reader(states: dict):
         ("Café", OTHERS, KNOWN, OTHER),
         ("Café", "unavailable", Network(), None),  # nothing learned yet
         ("<not connected>", "<not connected>", KNOWN, NONE),
+        # The app must not see the name. That says nothing about where the phone is.
+        ("<unknown ssid>", "02:00:00:00:00:00", KNOWN, None),
+        ("<unknown ssid>", OURS, KNOWN, ROUTER),
+        ("<unknown ssid>", OTHERS, KNOWN, OTHER),
         ("unavailable", OURS, KNOWN, ROUTER),
         ("unavailable", OTHERS, KNOWN, OTHER),
         ("unavailable", OTHERS, Network(names={"Heimnetz"}), None),
@@ -59,6 +63,10 @@ def reader(states: dict):
 )
 def test_network(wifi, router, network, expected):
     assert read_network(state(wifi), state(router), network)[0] == expected
+
+
+def test_an_unknown_name_is_no_name():
+    assert read_network(state("<unknown ssid>"), None, KNOWN) == (None, "", "")
 
 
 def test_network_without_any_sensor():

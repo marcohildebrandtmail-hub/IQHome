@@ -33,7 +33,7 @@ LABELS = {
     "compare": "Vergleich",
     "groups": "Geräte",
     # house
-    "wifi_names": "Zusätzliche WLAN-Namen",
+    "wifi_names": "Name eures WLANs",
     "router_ids": "Zusätzliche Router-Kennungen",
     "doors": "Türen",
     "cameras": "Kameras",
