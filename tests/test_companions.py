@@ -9,7 +9,7 @@ from homeassistant.components import frontend
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.iqhome.companions import REPOSITORY, companion_info
+from custom_components.iqhome.companions import REPOSITORY, _iqlight_live, companion_info
 
 from .test_runtime import MockConfigEntry
 
@@ -18,11 +18,70 @@ def _info(hass, domain: str) -> dict:
     return next(item for item in companion_info(hass) if item["domain"] == domain)
 
 
+def test_mixed_light_group_is_only_counted_in_its_display_room():
+    group = {"lights_on": ["light.outside"], "source": "other"}
+    live = _iqlight_live({
+        "rooms": [{"id": "inside"}, {"id": "yard", "lights": []}],
+        "room_status": {
+            "inside": {"groups": [group], "display_groups": []},
+            "yard": {"groups": [], "display_groups": [group]},
+        },
+    })
+    assert live["lights_on"] == 1
+    assert [r["id"] for r in live["lit_rooms"]] == ["yard"]
+
+
 def test_nothing_is_installed(hass):
     for item in companion_info(hass):
         assert (item["installed"], item["loaded"]) == (False, False)
         assert (item["version"], item["new_version"], item["state"], item["path"]) == ("",) * 4
         assert item["url"] == REPOSITORY + item["name"]
+        assert item["live"] is None
+
+
+@pytest.mark.parametrize("with_visible", [False, True])
+def test_display_room_is_independent_of_control_groups(with_visible):
+    led = "light.outside"
+    group = {"lights_on": [led], "source": "motion", "off_at": 123.0}
+    snap = {
+        "rooms": [{"id": "garage", "lights": [led]}, {"id": "yard", "lights": []}],
+        "room_status": {
+            "garage": {"groups": [group]},
+            "yard": {"groups": []},
+        },
+        "display_rooms": {led: "yard"},
+    }
+    if with_visible:
+        snap["room_status"]["garage"]["display_lights_on"] = []
+        snap["room_status"]["yard"]["display_lights_on"] = [led]
+    live = _iqlight_live(snap)
+    assert live["lit_rooms"] == [
+        {"id": "yard", "name": "yard", "source": "motion", "motion": False, "off_at": 123.0}
+    ]
+    assert live["lights_on"] == 1
+    assert group["lights_on"] == [led]
+
+
+def test_display_lights_without_groups_and_with_duplicates():
+    live = _iqlight_live({
+        "rooms": [{"id": "a"}, {"id": "b"}],
+        "room_status": {
+            "a": {"groups": [{"lights_on": ["light.1", "light.2"]}]},
+            "b": {"display_lights_on": ["light.2", "light.3"]},
+        },
+    })
+    assert [r["id"] for r in live["lit_rooms"]] == ["a", "b"]
+    assert live["lights_on"] == 3
+
+
+def test_missing_alarm_status_is_not_disarmed(hass):
+    entry = MockConfigEntry(domain="iqalarm")
+    entry.add_to_hass(hass)
+    entry.mock_state(hass, ConfigEntryState.LOADED)
+    entry.runtime_data = SimpleNamespace(snapshot=lambda: {"status": {"level": "unknown"}})
+    assert _info(hass, "iqalarm")["live"]["active"] is None
+    entry.runtime_data = SimpleNamespace(snapshot=lambda: {"information": 7})
+    assert _info(hass, "iqalarm")["live"] is None
 
 
 def test_what_the_companion_is_doing(hass):

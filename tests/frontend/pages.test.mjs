@@ -61,9 +61,9 @@ test("both languages have the same texts", () => {
   assert.match(version, /^\d+\.\d+\.\d+$/);
 });
 
-test("start says that nothing is switched and offers the fitting button", () => {
+test("start separates the comparison from manual commands", () => {
   const day = renderStart(panel());
-  assert.match(day, /Liest nur mit, schaltet nichts/);
+  assert.match(day, /Hauszustand nur zum Vergleich · IQHome schaltet nicht automatisch/);
   assert.match(day, /data-button="good_night"/);
   assert.doesNotMatch(day, /Erste Schritte|class="notice/);
   const night = renderStart(panel({ house: { state: "nacht", since: ts, why: "Knopf", walk_since: ts }, old_states: { house: "zu_hause" } }));
@@ -162,6 +162,7 @@ test("tiles open the page, or GitHub when it is not installed", () => {
   assert.match(liveLight, /Küche · <span>Schalter<\/span>/);
   assert.match(liveLight, /Grundlicht: Flur/);
   assert.match(liveLight, /data-iqlight-profile="normal"/);
+  assert.match(liveLight, /Diese Tasten schalten IQLight direkt/);
 
   const liveAlarm = companionHtml({
     ...tile,

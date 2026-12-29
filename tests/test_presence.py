@@ -491,7 +491,7 @@ def leave(house: House) -> None:
     house.step()
 
 
-def test_somebody_unknown_stays_inside(smart):
+def test_motion_alone_never_reverses_confirmed_absence(smart):
     leave(smart)
     smart.pulse("doors", DOOR)
     smart.wait(60)
@@ -500,9 +500,39 @@ def test_somebody_unknown_stays_inside(smart):
     smart.pulse("inside", INSIDE)
     smart.wait(60)
     smart.pulse("inside", INSIDE)
+    assert smart.state == AWAY
+    smart.change("anna", network=NAME)
     assert smart.state == HOME
-    assert "bewegt sich noch jemand" in smart.engine.memory.house_why
+
+
+def test_garage_occupied_before_departure_and_during_long_stay(smart):
+    house = smart.engine.config.house
+    house.garage_motion_entity, house.garage_door_entity = INSIDE, DOOR
+    smart.pulse("doors", DOOR)
+    smart.wait(10)
+    smart.signals.inside[INSIDE] = True
+    smart.step()
+    leave(smart)
     smart.run(35)
+    assert smart.state == HOME
+    smart.signals.inside[INSIDE] = False
+    smart.step()
+    assert smart.state == AWAY
+    smart.pulse("doors", DOOR)
+    smart.pulse("inside", INSIDE)
+    assert smart.state == AWAY
+
+
+def test_garage_movement_after_closing_delays_departure(smart):
+    house = smart.engine.config.house
+    house.garage_motion_entity, house.garage_door_entity = INSIDE, DOOR
+    leave(smart)
+    smart.pulse("doors", DOOR, seconds=4)
+    smart.wait(3)
+    smart.pulse("inside", INSIDE, seconds=3)
+    smart.run(2)
+    assert smart.state == HOME
+    smart.run(31)
     assert smart.state == AWAY
 
 
@@ -583,15 +613,16 @@ def test_guest_who_sleeps_does_not_have_to_move(smart):
     smart.step()
     smart.everybody(False, 30)
     smart.until("21:30")
+    assert smart.state == AWAY
+    smart.engine.set_guest(True, "2026-01-12", "", smart.now)
     smart.pulse("inside", INSIDE)
     assert smart.state == HOME
     smart.until("07:30")
     assert smart.state == HOME
     smart.until("12:00")
     assert smart.state == AWAY
-    assert smart.engine.memory.guest_manual  # a chosen day stays
     smart.pulse("inside", INSIDE)
-    assert smart.state == HOME
+    assert smart.state == AWAY
 
 
 def test_a_forgotten_guest_switch_does_not_hold_the_empty_house(smart):
@@ -601,6 +632,30 @@ def test_a_forgotten_guest_switch_does_not_hold_the_empty_house(smart):
     assert smart.state == HOME
     smart.run(40)
     assert smart.state == AWAY
+
+
+@pytest.mark.parametrize("unavailable", [True, False])
+def test_visit_does_not_restart_at_night_or_after_restart(smart, unavailable):
+    smart.signals.guest = True
+    smart.signals.guest_sources = {"a": ("Schalter", True)}
+    smart.everybody(False, 30)
+    smart.run(70)
+    assert smart.state == AWAY
+    if unavailable:
+        smart.signals.guest = None
+        smart.signals.guest_sources = {"a": ("Schalter", None)}
+    smart.restart()
+    smart.until("22:01")
+    smart.pulse("inside", INSIDE)
+    assert smart.state == AWAY
+    smart.signals.guest = True
+    smart.signals.guest_sources = {"a": ("Schalter", True)}
+    smart.step()
+    assert smart.state == AWAY
+    smart.signals.guest_sources["b"] = ("Neues Zeichen", True)
+    smart.step()
+    assert smart.state == HOME
+    assert smart.engine.memory.guest_why == "„Neues Zeichen“"
 
 
 def test_guest_date_in_the_past_is_refused(smart):

@@ -232,15 +232,23 @@ class HouseSigns:
     motion: list[str] = field(default_factory=list)
     # Vacuum robots trigger motion sensors too. While one drives, motion proves nothing.
     robots: list[str] = field(default_factory=list)
+    garage_motion_entity: str = ""
+    garage_door_entity: str = ""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> HouseSigns:
+        doors = _entities(data.get("doors"))
+        motion = _entities(data.get("motion"))
+        gate = _entity(data.get("garage_door_entity"))
+        garage = _entity(data.get("garage_motion_entity"))
         return cls(
+            garage_door_entity=gate if gate in doors else "",
+            garage_motion_entity=garage if garage in motion else "",
             wifi_names=_texts(data.get("wifi_names")),
             router_ids=_macs(data.get("router_ids")),
-            doors=_entities(data.get("doors")),
+            doors=doors,
             cameras=_entities(data.get("cameras")),
-            motion=_entities(data.get("motion")),
+            motion=motion,
             robots=_entities(data.get("robots")),
         )
 
@@ -308,6 +316,8 @@ class NightSigns:
     bed_sensors: list[str] = field(default_factory=list)
     # Motion sensors in the rest of the house. They have to be quiet.
     quiet_sensors: list[str] = field(default_factory=list)
+    # Explicit, directional substitutions within the selected quiet sensors.
+    quiet_backups: dict[str, str] = field(default_factory=dict)
     # Motion here means somebody got up.
     wake_sensors: list[str] = field(default_factory=list)
     # Charging phones, only used when there was no motion at the bed.
@@ -317,9 +327,15 @@ class NightSigns:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> NightSigns:
+        quiet = _entities(data.get("quiet_sensors"))
+        backups = data.get("quiet_backups")
         return cls(
             bed_sensors=_entities(data.get("bed_sensors")),
-            quiet_sensors=_entities(data.get("quiet_sensors")),
+            quiet_sensors=quiet,
+            quiet_backups={
+                k: v for k, v in (backups.items() if isinstance(backups, dict) else [])
+                if k in quiet and v in quiet and k != v
+            },
             wake_sensors=_entities(data.get("wake_sensors")),
             charging=_signs(data.get("charging")),
             awake=_signs(data.get("awake")),

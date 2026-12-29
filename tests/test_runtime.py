@@ -524,6 +524,7 @@ async def test_companions(clock, world, entry):
         "state": "",
         "path": "",
         "url": "https://github.com/marcohildebrandtmail-hub/IQAlarm",
+        "live": None,
     }
     alarm = MockConfigEntry(domain="iqalarm", state=ConfigEntryState.LOADED)
     alarm.add_to_hass(world)

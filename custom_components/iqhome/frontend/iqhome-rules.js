@@ -1,11 +1,24 @@
 /* IQHome · Regeln: who lives here, and which signs mean what */
 import {
-  box, chooseFrom, entityList, field, members, more, oneEntity, signList,
+  box, chooseFrom, entityList, field, members, more, oneEntity, selectField, signList,
 } from "./iqhome-form.js";
-import { clockSeconds, completeSettings, dayLabel, escapeHtml, icon, parseSettings } from "./iqhome-utils.js";
+import { clockSeconds, completeSettings, dayLabel, escapeHtml, icon, nameOf, options, parseSettings } from "./iqhome-utils.js";
 
 const MOTION = ["binary_sensor"];
 const number = (min, step = 1) => ({ type: "number", attrs: `min="${min}" step="${step}" inputmode="decimal"` });
+
+function choices(panel, ids, empty) {
+  return Object.fromEntries([["", empty], ...ids.map((id) => [id, nameOf(panel._hass, id)])]);
+}
+
+function backups(panel) {
+  const {quiet_sensors: ids, quiet_backups: replacements = {}} = panel._draft.night;
+  return ids.map((id) => {
+    const choicesById = choices(panel, ids.filter((other) => other !== id), "Kein Ersatz");
+    return `<label class="field">${escapeHtml(nameOf(panel._hass, id))}
+      <select data-backup="${escapeHtml(id)}">${options(choicesById, replacements[id] || "")}</select></label>`;
+  }).join("");
+}
 
 function countText(count, one, many) {
   return count === 0 ? `noch keine ${many}` : `${count} ${count === 1 ? one : many}`;
@@ -109,6 +122,10 @@ function sections(panel) {
         <h4>Türen nach draußen und Garagentor</h4>${entityList(panel, "house.doors", ["binary_sensor", "cover"], "Kontakt suchen")}
         <h4>Kameras: Person erkannt</h4>${entityList(panel, "house.cameras", ["binary_sensor"], "Personenerkennung suchen")}
         <h4>Bewegungsmelder im Haus</h4>${entityList(panel, "house.motion", MOTION, "Melder suchen")}
+        ${more(panel, "garage", "Garage bei der Abfahrt", () => `
+          <p class="meta">Wähle Tor und Innenmelder aus den Listen oben. Bewegung nach Torschluss kann eine Abfahrt verzögern. Nach bestätigter Abwesenheit zählt sie nicht als Heimkehr.</p>
+          ${selectField("Garagentor", "house.garage_door_entity", choices(panel, house.doors, "Kein Tor"), house.garage_door_entity)}
+          ${selectField("Melder in der Garage", "house.garage_motion_entity", choices(panel, house.motion, "Kein Melder"), house.garage_motion_entity)}`)}
         <h4>Saugroboter</h4><p class="meta">Solange einer fährt, zählt Bewegung nicht.</p>${entityList(panel, "house.robots", ["vacuum"], "Saugroboter suchen")}`,
     }],
     ["wifi", {
@@ -141,6 +158,9 @@ function sections(panel) {
         ${field("Ruhe im Haus (Min.)", "rules.quiet_minutes", rules.quiet_minutes, number(1))}</div>
         <h4>Melder am Bett</h4>${entityList(panel, "night.bed_sensors", MOTION, "Melder suchen")}
         <h4>Melder im übrigen Haus</h4><p class="meta">Hier muss Ruhe sein.</p>${entityList(panel, "night.quiet_sensors", MOTION, "Melder suchen")}
+        ${more(panel, "quiet-backups", "Ersatzmelder bei Ausfall", () => `
+          <p class="meta">Nur Melder wählen, die denselben Bereich zuverlässig abdecken. Ohne Ersatz beginnt die Ruhezeit erst neu, wenn der Melder wieder erreichbar ist.</p>
+          <div class="form-grid gap">${backups(panel)}</div>`)}
         <h4>Melder auf dem Weg nach unten</h4><p class="meta">Bewegung hier heißt aufgestanden. Ohne Auswahl zählen alle Melder im übrigen Haus.</p>${entityList(panel, "night.wake_sensors", MOTION, "Melder suchen")}
         <h4>Handy lädt</h4><p class="meta">Hilft, wenn der Melder am Bett nichts gesehen hat.</p>${signList(panel, "night.charging", "Ladezustand suchen", { persons: true })}
         <h4>Jemand ist noch wach</h4><p class="meta">Zum Beispiel ein laufender Fernseher. Dann zählt das ladende Handy nicht.</p>${signList(panel, "night.awake", "Gerät suchen")}`,
@@ -156,7 +176,7 @@ function sections(panel) {
       icon: "mdi:account-clock", title: "Besuch von Hand", meta: `endet am nächsten Morgen um ${escapeHtml(rules.guest_ends)} Uhr`,
       body: () => `<p class="meta">Der Schalter auf der Startseite endet von selbst. Sind alle weg und niemand kommt ins Haus, endet er schon nach 15 Minuten.</p>
         <div class="form-grid gap">${field("Endet am nächsten Morgen um", "rules.guest_ends", rules.guest_ends, { type: "time" })}</div>
-        <h4>Auch Besuch, wenn</h4><p class="meta">Zum Beispiel ein Schalter, den ihr schon habt. Im leeren Haus hält er höchstens eine Stunde.</p>${signList(panel, "guest_signs", "Helfer oder Sensor suchen")}`,
+        <h4>Auch Besuch, wenn</h4><p class="meta">Zum Beispiel ein Schalter, den ihr schon habt. Nach beendetem Besuch muss der Schalter erneut einschalten. Das Protokoll nennt die Quelle.</p>${signList(panel, "guest_signs", "Helfer oder Sensor suchen")}`,
     }],
     ["vacation", {
       icon: "mdi:palm-tree", title: "Urlaub",
