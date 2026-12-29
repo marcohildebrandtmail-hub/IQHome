@@ -15,7 +15,7 @@ function bannerHtml(st) {
       : "";
   return `<section class="banner ${escapeHtml(st.house.state)}">
     <ha-icon class="banner-art" icon="${house.icon}"></ha-icon>
-    <div class="banner-label">${icon("mdi:eye-outline")} Liest nur mit, schaltet nichts</div>
+    <div class="banner-label">${icon("mdi:eye-outline")} Hauszustand nur zum Vergleich · IQHome schaltet nicht automatisch</div>
     <h1>${st.ready ? escapeHtml(house.name) : "Home Assistant startet noch"}</h1>
     <p>${escapeHtml(sinceText(st.house.since))}${st.house.why ? ` · ${escapeHtml(st.house.why)}` : ""}</p>
     ${st.house.walk_since ? `<p class="banner-line">${icon("mdi:walk")} Kurzer Gang in der Nacht seit ${clock(st.house.walk_since)} Uhr. Der Alarm drinnen würde pausieren.</p>` : ""}
@@ -199,25 +199,43 @@ function iqlightCockpitHtml(item, nowSec) {
   </div>`;
 }
 
-function iqalarmCockpitHtml(item, panel) {
+// A PIN authorizes exactly the selected action in the state in which it was requested.
+function alarmContext(live) {
+  if (!live || typeof live.active !== "boolean") return null;
+  return JSON.stringify([live.active, live.profile_id, live.pin_required, live.alarm,
+    live.arming_until, live.pending_until, live.profiles?.map((p) => [p.id, p.reactions_enabled])]);
+}
+
+function alarmStatus(live, nowSec) {
+  if (live.alarm) return "Alarm ausgelöst";
+  const timer = (until) => `<span data-until="${until}">${formatTimer(until - nowSec)}</span>`;
+  if (Number.isFinite(live.pending_until)) return `Alarmprüfung läuft · ${timer(live.pending_until)}`;
+  if (Number.isFinite(live.arming_until)) return `Scharfschaltung läuft · ${timer(live.arming_until)}`;
+  if (live.active === false) return "Anlage aus · Live-Beobachtung aktiv";
+  if (!live.active || !live.profile_id) return "Alarmstatus unklar · In IQAlarm prüfen";
+  const stage = live.stage_name ? ` · ${live.stage_name} (LVL ${Number(live.level || 0)})` : "";
+  return escapeHtml(`Scharf: ${live.profile_name || live.profile_id}${stage}`);
+}
+
+function iqalarmCockpitHtml(item, panel, nowSec) {
   const live = item.live;
-  const active = Boolean(live.active && live.profile_id);
-  const statusLine = active
-    ? `Scharf: ${live.profile_name || "Aktiv"}${live.stage_name ? ` · ${live.stage_name} (LVL ${Number(live.level || 0)})` : ""}`
-    : "Anlage aus · Live-Beobachtung aktiv";
   const pendingPin = panel?._alarmPinTarget;
+  const locked = !alarmContext(live) || Boolean(pendingPin);
+  const changing = live.alarm || Number.isFinite(live.pending_until) || Number.isFinite(live.arming_until);
   return `<div class="comp-live">
-    <p class="meta comp-status">${escapeHtml(statusLine)}${live.warnings > 0 ? ` · <span class="conflict">${Number(live.warnings)} ${live.warnings === 1 ? "Fensterhinweis" : "Fensterhinweise"}</span>` : ""}</p>
+    <p class="meta comp-status" role="status">${alarmStatus(live, nowSec)}${live.warnings > 0 ? ` · <span class="conflict">${Number(live.warnings)} ${live.warnings === 1 ? "Fensterhinweis" : "Fensterhinweise"}</span>` : ""}</p>
     <div class="comp-modes">
-      <button type="button" class="comp-mode ${!active ? "active" : ""}" data-iqalarm-disarm="true" aria-pressed="${!active}">
+      <button type="button" class="comp-mode ${live.active === false && !changing ? "active" : ""}" data-iqalarm-disarm="true" aria-pressed="${live.active === false && !changing}" ${locked || !live.active ? "disabled" : ""}>
         ${icon("mdi:shield-off-outline")}<span>Aus</span></button>
       ${(live.profiles || []).map((p) => {
-        const selected = active && live.profile_id === p.id;
-        return `<button type="button" class="comp-mode ${selected ? "active" : ""}" data-iqalarm-profile="${escapeHtml(p.id)}" aria-pressed="${selected}">
+        const selected = live.profile_id === p.id;
+        const disabled = locked || selected || changing || (live.active && (!live.profile_id || p.reactions_enabled === false));
+        return `<button type="button" class="comp-mode ${selected ? "active" : ""}" data-iqalarm-profile="${escapeHtml(p.id)}" aria-pressed="${selected}" ${disabled ? "disabled" : ""}>
           ${icon(p.icon)}<span>${escapeHtml(p.name)}</span></button>`;
       }).join("")}
     </div>
     ${pendingPin ? `<form class="comp-pin" id="iqalarm-pin-form">
+      <label for="iqalarm-pin">${pendingPin.disarm ? "Anlage entschärfen" : `Profil wechseln zu „${escapeHtml(pendingPin.name)}“`}</label>
       <input id="iqalarm-pin" type="password" inputmode="numeric" placeholder="IQAlarm-PIN eingeben" aria-label="IQAlarm-PIN" autocomplete="off" required>
       <button type="submit" class="btn btn-sm btn-primary">Bestätigen</button>
       <button type="button" class="btn btn-sm" id="iqalarm-pin-cancel">Abbrechen</button>
@@ -226,7 +244,7 @@ function iqalarmCockpitHtml(item, panel) {
 }
 
 export function companionHtml(item, panel = null, nowSec = Date.now() / 1000) {
-  const state = companionState(item.domain, item.state);
+  const state = item.live ? "" : companionState(item.domain, item.state);
   const badge = !item.installed
     ? '<span class="badge">nicht installiert</span>'
     : !item.loaded
@@ -248,10 +266,13 @@ export function companionHtml(item, panel = null, nowSec = Date.now() / 1000) {
     : "";
   const cockpit = item.domain === "iqlight"
     ? iqlightCockpitHtml(item, nowSec)
-    : iqalarmCockpitHtml(item, panel);
+    : iqalarmCockpitHtml(item, panel, nowSec);
+  const busy = panel?._pendingCompanions?.has(item.domain);
   return `<section class="section companion-card">
     <div class="comp-head">${body}${openBtn}</div>
-    ${cockpit}
+    <p class="meta">Manuelle Steuerung · Diese Tasten schalten ${escapeHtml(item.name)} direkt.</p>
+    <fieldset class="comp-controls" aria-label="${escapeHtml(item.name)} bedienen" ${busy ? "disabled" : ""}>${cockpit}</fieldset>
+    ${busy ? '<p class="meta" role="status">Befehl wird übermittelt …</p>' : ""}
   </section>`;
 }
 
@@ -295,6 +316,9 @@ function lastChangeHtml(st, name) {
 }
 
 export function renderStart(panel) {
+  if (panel._offline) {
+    return '<section class="section" role="status">Verbindung unterbrochen. Warte auf aktuelle Haus-, Licht- und Alarmdaten …</section>';
+  }
   const st = panel._state;
   const name = (id) => nameOf(panel._hass, id);
   const nowSec = Date.now() / 1000;
@@ -304,13 +328,40 @@ export function renderStart(panel) {
     ${lastChangeHtml(st, name)}`;
 }
 
-async function callCompanion(panel, message, doneText = "") {
+async function callCompanion(panel, message) {
+  const domain = message.type.split("/")[0];
+  const pending = panel._pendingCompanions ??= new Set();
+  if (pending.has(domain) || panel._offline) return;
+  pending.add(domain);
+  const started = Date.now();
+  panel._render();
   try {
-    await panel._hass.callWS(message);
-    if (doneText) panel._toast?.(doneText);
+    const response = await panel._hass.callWS(message);
+    if (response?.result?.errors?.length || response?.result?.skipped) {
+      panel._toast("Nicht alle Aktionen wurden ausgeführt. Bitte IQLight prüfen.", true);
+    }
+    // A successful WebSocket reply only acknowledges the request.
+    // Only the companion's live update may change the displayed device state.
   } catch (err) {
-    panel._toast?.(err?.message || String(err), true);
+    panel._toast(domain === "iqalarm" ? "Befehl nicht bestätigt. Bitte IQAlarm prüfen."
+      : err?.message || String(err), true);
+  } finally {
+    // A very fast reply could otherwise let the second half of a double click toggle back.
+    const remaining = 500 - (Date.now() - started);
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+    pending.delete(domain);
+    if (panel._tab === "start") panel._render();
   }
+}
+
+export function checkAlarmTarget(panel) {
+  const target = panel._alarmPinTarget;
+  if (!target) return true;
+  const live = panel._state.companions.find((item) => item.domain === "iqalarm")?.live;
+  if (target.context === alarmContext(live)) return true;
+  panel._alarmPinTarget = null;
+  panel._toast("Alarmstatus geändert. Bitte Aktion erneut wählen.", true);
+  return false;
 }
 
 export function tickStart(root) {
@@ -357,29 +408,34 @@ export function bindStart(panel, root) {
   root.querySelectorAll("[data-iqlight-all]").forEach((el) =>
     el.addEventListener("click", () => callCompanion(panel, {
       type: "iqlight/lights/switch_all", on: el.dataset.iqlightAll === "true",
-    }, "Alle Lichter ausgeschaltet")));
+    })));
   root.querySelectorAll("[data-iqlight-profile]").forEach((el) =>
     el.addEventListener("click", () => callCompanion(panel, {
       type: "iqlight/profile/activate", profile_id: el.dataset.iqlightProfile,
     })));
   const alarmLive = panel._state?.companions?.find((c) => c.domain === "iqalarm")?.live;
+  const context = alarmContext(alarmLive);
+  const current = () => context && !panel._alarmPinTarget && !panel._pendingCompanions?.has("iqalarm")
+    && context === alarmContext(panel._state.companions.find((c) => c.domain === "iqalarm")?.live);
   root.querySelectorAll("[data-iqalarm-disarm]").forEach((el) =>
     el.addEventListener("click", () => {
-      if (!alarmLive?.active) return;
+      if (!alarmLive?.active || !current()) return;
       if (alarmLive.pin_required) {
-        panel._alarmPinTarget = { disarm: true };
+        panel._alarmPinTarget = { disarm: true, context };
         panel._render();
         panel.shadowRoot?.getElementById("iqalarm-pin")?.focus();
         return;
       }
-      callCompanion(panel, { type: "iqalarm/set_mode", mode: "inactive" }, "IQAlarm entschärft");
+      callCompanion(panel, { type: "iqalarm/set_mode", mode: "inactive" });
     }));
   root.querySelectorAll("[data-iqalarm-profile]").forEach((el) =>
     el.addEventListener("click", () => {
       const profileId = el.dataset.iqalarmProfile;
+      if (!current() || el.disabled || alarmLive.profile_id === profileId) return;
       const switching = Boolean(alarmLive?.active && alarmLive.profile_id !== profileId);
       if (switching && alarmLive?.pin_required) {
-        panel._alarmPinTarget = { profileId, switching: true };
+        const name = alarmLive.profiles.find((p) => p.id === profileId)?.name || profileId;
+        panel._alarmPinTarget = { profileId, name, context };
         panel._render();
         panel.shadowRoot?.getElementById("iqalarm-pin")?.focus();
         return;
@@ -395,18 +451,21 @@ export function bindStart(panel, root) {
   });
   root.querySelector("#iqalarm-pin-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!checkAlarmTarget(panel)) {
+      panel._render();
+      return;
+    }
     const code = root.querySelector("#iqalarm-pin")?.value?.trim();
     const target = panel._alarmPinTarget;
     if (!code || !target) return;
     panel._alarmPinTarget = null;
     if (target.disarm) {
-      await callCompanion(panel, { type: "iqalarm/set_mode", mode: "inactive", code }, "IQAlarm entschärft");
+      await callCompanion(panel, { type: "iqalarm/set_mode", mode: "inactive", code });
     } else {
       await callCompanion(panel, {
         type: "iqalarm/arm_profile", profile_id: target.profileId, switch_active: true, code,
       });
     }
-    panel._render();
   });
 }
 
@@ -457,6 +516,8 @@ export const START_CSS = `
 .companion:hover { border-color: var(--iq-link); }
 .companion .meta { display: block; }
 .companion-card { display: flex; flex-direction: column; gap: 12px; }
+.comp-controls { min-width: 0; padding: 0; margin: 0; border: 0; }
+.comp-controls:disabled { opacity: .65; }
 .comp-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .comp-head .meta { display: block; }
 .comp-live { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px solid var(--iq-line); }

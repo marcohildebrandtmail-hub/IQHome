@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from math import asin, cos, radians, sin, sqrt
@@ -343,6 +344,10 @@ def unusable(sign: Sign, state: Any) -> bool:
 def any_sign(signs: list[Sign], get: GetState) -> bool | None:
     """True if one sign is true. None if nothing is true and something is not readable."""
     results = [check_sign(sign, get(sign.entity_id)) for sign in signs]
+    return _any_result(results)
+
+
+def _any_result(results: list[bool | None]) -> bool | None:
     if any(results):
         return True
     return None if None in results or not results else False
@@ -389,7 +394,12 @@ def build_signals(
     inside = on(house.motion)
     if any(robot_drives(eid) for eid in house.robots):
         inside = dict.fromkeys(inside)
-    around = [*house.doors, *house.cameras]
+    around = [*house.doors, *house.cameras, *night.quiet_sensors]
+    guest_sources = {}
+    for sign in config.guest_signs:
+        state = get(sign.entity_id)
+        key = json.dumps([sign.entity_id, sign.test, sign.value, sign.attribute])
+        guest_sources[key] = (_name(state, sign.entity_id), check_sign(sign, state))
     return Signals(
         persons={
             person.id: read_person(
@@ -402,7 +412,10 @@ def build_signals(
         wake=on(night.wake_sensors),
         charging={sign.person for sign in night.charging if check_sign(sign, get(sign.entity_id))},
         awake=any_sign(night.awake, get) is True,
-        guest=any_sign(config.guest_signs, get) if config.guest_signs else False,
+        guest_sources=guest_sources,
+        guest=_any_result([value for _, value in guest_sources.values()])
+        if guest_sources
+        else False,
         children={child.id: any_sign(child.signs, get) for child in config.children},
         doors={eid: _open(get(eid)) for eid in house.doors},
         cameras=on(house.cameras),

@@ -301,7 +301,7 @@ const SHAPE = {
   groups: [{ id: "", name: "", icon: "", returns: "", note: "", entities: TEXTS, actions: {} }],
   house: { wifi_names: TEXTS, router_ids: TEXTS, doors: TEXTS, cameras: TEXTS, motion: TEXTS, robots: TEXTS },
   rules: {},
-  night: { bed_sensors: TEXTS, quiet_sensors: TEXTS, wake_sensors: TEXTS, charging: [SIGN], awake: [SIGN] },
+  night: { bed_sensors: TEXTS, quiet_sensors: TEXTS, quiet_backups: {}, wake_sensors: TEXTS, charging: [SIGN], awake: [SIGN] },
   compare: { away: [SIGN], night: [SIGN], vacation: [SIGN], guest: [SIGN] },
 };
 const PART_NAMES = {

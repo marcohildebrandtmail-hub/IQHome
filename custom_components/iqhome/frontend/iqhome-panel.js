@@ -6,7 +6,7 @@ import {
   HISTORY_CSS, bindCompare, bindLog, refreshLog, renderCompare, renderLog,
 } from "./iqhome-history.js";
 import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js";
-import { START_CSS, bindStart, renderStart, tickStart } from "./iqhome-start.js";
+import { START_CSS, bindStart, checkAlarmTarget, renderStart, tickStart } from "./iqhome-start.js";
 import {
   callSave, clone, escapeHtml, icon, liveSubscription, rememberFocus, restoreFocus,
 } from "./iqhome-utils.js";
@@ -61,6 +61,8 @@ class IQHomePanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._alarmPinTarget = null;
+    this._offline = true;
     clearInterval(this._ticker);
     this._ticker = null;
     this._disconnect?.();
@@ -69,10 +71,24 @@ class IQHomePanel extends HTMLElement {
 
   _connect() {
     this._render();
-    this._disconnect = liveSubscription(this._hass.connection, {
+    const connection = this._hass.connection;
+    const offline = () => {
+      this._offline = true;
+      this._alarmPinTarget = null;
+      if (this._tab === "start") this._render();
+    };
+    connection.addEventListener?.("disconnected", offline);
+    const stop = liveSubscription(connection, {
       onState: (state) => this._receive(state),
-      onError: (err) => this._toast(`Verbindungsfehler: ${err?.message || err}`, true),
+      onError: (err) => {
+        offline();
+        this._toast(`Verbindungsfehler: ${err?.message || err}`, true);
+      },
     });
+    this._disconnect = () => {
+      connection.removeEventListener?.("disconnected", offline);
+      stop();
+    };
   }
 
   /**
@@ -82,6 +98,7 @@ class IQHomePanel extends HTMLElement {
   _receive(changes) {
     const before = this._state;
     const state = this._state = { ...before, ...changes };
+    this._offline = false;
     if (before?.revision !== state.revision) this._versions = null;
     if (!this._dirty) this._reset();
     if (!before) {
@@ -90,7 +107,8 @@ class IQHomePanel extends HTMLElement {
       if (!this._dirty && before.revision !== state.revision) this._render();
     } else if (this._tab === "log") {
       refreshLog(this);
-    } else if (!["guest-until", "iqalarm-pin"].includes(this.shadowRoot.activeElement?.id)) {
+    } else if (!checkAlarmTarget(this) ||
+      !["guest-until", "iqalarm-pin"].includes(this.shadowRoot.activeElement?.id)) {
       this._render();
     }
   }
@@ -215,6 +233,7 @@ class IQHomePanel extends HTMLElement {
   }
 
   _show(tab, open = null) {
+    if (tab !== "start") this._alarmPinTarget = null;
     this._tab = tab;
     if (open) this._open.add(open);
     this._render();

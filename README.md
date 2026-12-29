@@ -2,7 +2,7 @@
 
 Lokale Home-Assistant-Integration, die an **einer einzigen Stelle** entscheidet, wer zu Hause ist und in welchem Zustand das Haus ist: **Zu Hause, Abwesend, Nacht oder Urlaub**. Mit eigener deutscher Seite in der Seitenleiste.
 
-> **IQHome liest bisher nur mit.** Es zeigt und notiert, was es tun würde, und schaltet nichts. So lässt es sich eine Weile neben den vorhandenen Automatisierungen beobachten und mit ihnen vergleichen.
+> **Die Hausautomatik läuft im Vergleichsbetrieb.** Sie protokolliert ihre Entscheidungen und schaltet keine Geräte. Die Tasten für IQLight und IQAlarm auf der Startseite senden dagegen echte Befehle. Die Berechtigungen und PIN-Prüfungen der jeweiligen Integration gelten weiterhin.
 
 IQHome gehört zu [IQLight](https://github.com/marcohildebrandtmail-hub/IQLight) (Licht) und [IQAlarm](https://github.com/marcohildebrandtmail-hub/IQAlarm) (Alarm). Beide sind auf der Startseite zu sehen, bleiben aber eigene Integrationen mit eigenen Updates. IQHome läuft auch ohne sie.
 
@@ -38,10 +38,13 @@ Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür
 - **Handy, das nur die Zone sendet:** Das lässt sich in der App so einstellen. Dann ist die Zone „Zuhause“ die Grenze, und Garten oder Nachbarschaft unterscheidet IQHome nur mit Koordinaten. Auch der Urlaub beginnt dann nicht von selbst. Ganz ohne Standort zählt das Handy wie eines ohne App.
 - **Handy ohne App:** IQHome erkennt es an seiner Adresse (MAC) im WLAN, zum Beispiel über die Integration FRITZ!Box Tools. Sie bleibt gleich, auch wenn die IP wechselt.
 - **Euer WLAN:** Ist ein Handy 10 Minuten am Haus in einem neuen WLAN, fragt die Startseite einmal, ob es eures ist. So zählt nie das WLAN der Nachbarn. Unter **Regeln** kannst du Namen ergänzen und löschen. Die Router dazu lernt IQHome in etwa einer Stunde von selbst. Einer, der weit weg auftaucht, ist ein Hotspot und zählt nie.
-- **Bewegung im leeren Haus:** Sind alle weg und drinnen bewegt sich trotzdem jemand, gilt das Haus erst nach 30 Minuten Ruhe als leer. Solange ein Saugroboter fährt, zählt Bewegung nicht.
+- **Beim Verlassen** berücksichtigt IQHome die Melder im Haus und in der Garage. Unter **Regeln → Türen, Kameras und Melder** lassen sich Tor und Garagenmelder aus den gewählten Geräten zuordnen. Ein noch aktiver Melder verzögert die Abwesenheit. Neue Bewegung nach Torschluss kann eine längere Ruhezeit starten. Bei fahrendem Saugroboter zählen diese Bewegungsmelder nicht.
+- **Nach bestätigter Abwesenheit** lösen Bewegungen allein keine Heimkehr aus. Dafür muss ein Bewohner erkannt werden oder ein neuer Besuch vorliegen. Die Alarmbewertung bleibt bei IQAlarm.
 - **Neustart:** Nicht erreichbare Sensoren bedeuten nie „weg“, „ruhig“ oder „aufgestanden“. IQHome merkt sich den letzten Stand.
 
 ## Besuch
+
+Ein beendeter Besuch beginnt weder durch die Uhrzeit noch durch eine alte Meldung erneut. Ein Besuchsschalter muss erst aus- und wieder einschalten. Das Protokoll nennt die aktive Quelle und zeigt an, wenn sie nicht mehr erreichbar ist.
 
 - **Bekannter Besuch** wird unter **Regeln** mit Namen eingetragen und wie eine Person erkannt, mit oder ohne App.
 - **Besuch von Hand** ist der Schalter auf der Startseite. Er endet von selbst nach der Nacht um 10 Uhr oder an dem Tag, den du einträgst. Schaltest du ihn erst nach Mitternacht ein, ist das noch derselbe Morgen. Sind alle weg und niemand kommt ins Haus, endet er schon nach 15 Minuten.
@@ -54,7 +57,9 @@ Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür
 | Nacht | ab 21 Uhr zuletzt Bewegung am Bett war und danach 9 Minuten Ruhe im übrigen Haus, oder Knopf „Gute Nacht“ | ab 5 Uhr jemand aufsteht, oder Knopf „Aufgestanden“ |
 | Urlaub | um 22 Uhr alle über 70 km weg sind, ganz von allein | der Erste wieder da ist, oder Knopf „Urlaub beenden“ |
 
-Vor 5 Uhr zählt Aufstehen nur als kurzer Gang. Alle Zeiten und Entfernungen sind einstellbar.
+Vor 5 Uhr zählt Aufstehen nur als kurzer Gang. Sind Aufstehmelder ausgewählt, beendet morgens nur eine neue Bewegung an einem dieser Melder die Nacht. Ohne Auswahl zählt Bewegung im übrigen Haus. Der Knopf „Aufgestanden“ bleibt unabhängig davon verfügbar.
+
+**Ersatzmelder bei Ausfall** werden einzeln für die abendliche Ruhe ausgewählt. Nur einen Melder angeben, der denselben Bereich zuverlässig erfasst. Ohne Abdeckung startet die volle Ruhezeit erst wieder, sobald der Bereich erfasst ist. Das Protokoll nennt die fehlenden Melder.
 
 ## Die Seite
 
@@ -83,7 +88,7 @@ Läuft Home Assistant auf Englisch, heißen neue Entitäten `sensor.iqhome_house
 
 ### Beispiele für Automatisierungen
 
-IQHome schaltet selbst nichts, deine Automatisierungen können sich aber schon nach ihm richten. Der Zustand des Hauses ist dafür besser als eine einzelne Person, denn er kennt auch Besuch und Bewegung im Haus.
+Die automatische Auswertung schaltet selbst nichts, deine Automatisierungen können sich aber schon nach ihm richten. Der Zustand des Hauses ist dafür besser als eine einzelne Person, denn er kennt auch Besuch und Bewegung im Haus.
 
 Eine Nachricht, wenn niemand mehr da ist und ein Fenster offen steht:
 
@@ -134,7 +139,7 @@ actions:
 - **Ein Handy mit App, das zu Hause ausgeht,** meldet sich nicht ab. Die Person bleibt da, bis das Handy wieder etwas sagt oder du es auf der Startseite korrigierst.
 - **Der Standort kommt vom Handy.** Schickt es ihn selten, merkt IQHome das Heimkommen und Wegfahren später. Im Auto hilft das Bluetooth.
 - **Urlaub** braucht Handys, die ihre Entfernung oder Koordinaten senden, und zwar von allen Personen.
-- **Türen und Alarm** schaltet IQHome nicht. Bis es das kann, ist sein Zustand kein Ersatz für eine Alarmanlage.
+- **Türen und Alarm** werden nie automatisch geschaltet. Über die IQAlarm-Tasten kannst du die Anlage von Hand bedienen.
 
 ## Hilfe bei Problemen
 

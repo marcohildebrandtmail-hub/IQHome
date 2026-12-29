@@ -88,25 +88,56 @@ def _summarize_iqlight_room(groups: list[Any]) -> tuple[dict[str, Any] | None, b
     return best, has_base
 
 
+def _display_groups(
+    snap: dict[str, Any], rooms: list[dict[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """Keep control groups and timers, but show each light in its display room."""
+    groups: dict[str, list[dict[str, Any]]] = {str(room["id"]): [] for room in rooms}
+    status = snap.get("room_status") or {}
+    if any("display_groups" in data for data in status.values() if isinstance(data, dict)):
+        for rid in groups:
+            room = status.get(rid) or {}
+            selected = room.get("display_groups", room.get("groups", []))
+            groups[rid] = [g for g in selected if isinstance(g, dict) and g.get("lights_on")]
+        return groups
+    destinations = dict(snap.get("display_rooms") or {})
+    visible: dict[str, set[str]] = {}
+    for rid in groups:
+        room = status.get(rid) or {}
+        if isinstance(room.get("display_lights_on"), list):
+            visible[rid] = set(room["display_lights_on"])
+            destinations.update(dict.fromkeys(visible[rid], rid))
+    for rid in groups:
+        for group in (status.get(rid) or {}).get("groups") or ():
+            if not isinstance(group, dict):
+                continue
+            by_room: dict[str, list[str]] = {}
+            for eid in group.get("lights_on") or ():
+                target = destinations.get(eid, rid)
+                if target not in groups or (target in visible and eid not in visible[target]):
+                    continue
+                by_room.setdefault(target, []).append(eid)
+            for target, lights in by_room.items():
+                groups[target].append({**group, "lights_on": lights})
+    # Automation rooms can show a light without owning any control groups.
+    for rid, lights_on in visible.items():
+        extra = lights_on.difference(eid for g in groups[rid] for eid in g["lights_on"])
+        if extra:
+            groups[rid].append({"lights_on": sorted(extra)})
+    return groups
+
+
 def _iqlight_live(snap: dict[str, Any]) -> dict[str, Any]:
     rooms = [r for r in (snap.get("rooms") or []) if isinstance(r, dict) and r.get("id")]
-    raw_rs = snap.get("room_status")
-    room_status: dict[str, Any] = raw_rs if isinstance(raw_rs, dict) else {}
+    display = _display_groups(snap, rooms)
     all_on: set[str] = set()
     lit_rooms: list[dict[str, Any]] = []
     base_rooms: list[str] = []
     for room in rooms:
         rid = str(room["id"])
         rname = str(room.get("name") or rid)
-        st = room_status.get(rid)
-        groups = st.get("groups") if isinstance(st, dict) else None
-        if not isinstance(groups, list):
-            continue
-        for g in groups:
-            if isinstance(g, dict):
-                for eid in g.get("lights_on") or ():
-                    if isinstance(eid, str) and eid:
-                        all_on.add(eid)
+        groups = display[rid]
+        all_on.update(eid for g in groups for eid in g["lights_on"])
         active, has_base = _summarize_iqlight_room(groups)
         if active is not None:
             lit_rooms.append({"id": rid, "name": rname, **active})
@@ -160,10 +191,11 @@ def _iqalarm_live(snap: dict[str, Any]) -> dict[str, Any]:
         if isinstance(p, dict)
     ]
     return {
-        "active": bool(status.get("active")),
+        "active": status.get("active") if isinstance(status.get("active"), bool) else None,
+        "alarm": bool(status.get("alarm")),
         "profile_id": str(status.get("profile_id") or ""),
         "profile_name": str(status.get("profile_name") or ""),
-        "level": int(status.get("level") or 0),
+        "level": int(_finite(status.get("level")) or 0),
         "stage_name": str(status.get("stage_name") or ""),
         "pin_required": bool(snap.get("pin_required")),
         "arming_until": _finite(status.get("arming_until")),
@@ -187,11 +219,17 @@ def _live_details(
             continue
         try:
             snap = snap_fn()
-        except Exception:  # noqa: BLE001 - companion errors must not break IQHome
+            if not isinstance(snap, dict):
+                return None
+            if domain == "iqlight":
+                if not isinstance(snap.get("room_status"), dict) or not isinstance(
+                    snap.get("enabled"), bool
+                ):
+                    return None
+                return _iqlight_live(snap)
+            return _iqalarm_live(snap)
+        except Exception:  # noqa: BLE001 - malformed companion data must not break IQHome
             return None
-        if not isinstance(snap, dict):
-            return None
-        return _iqlight_live(snap) if domain == "iqlight" else _iqalarm_live(snap)
     return None
 
 

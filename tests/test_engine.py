@@ -116,6 +116,36 @@ def test_unreadable_sensors_are_not_silence(house):
     assert house.state == NIGHT
 
 
+def test_missing_quiet_sensor_blocks_night_even_if_stairs_are_readable(house):
+    go_to_bed(house)
+    house.signals.quiet["binary_sensor.wohnzimmer"] = None
+    house.run(20)
+    assert house.state == HOME
+    assert house.texts("coverage") == ["Ruhe nicht feststellbar"]
+    house.signals.quiet["binary_sensor.wohnzimmer"] = False
+    house.step()
+    house.run(8)
+    assert house.state == HOME
+    house.run(1)
+    assert house.state == NIGHT
+
+
+@pytest.mark.parametrize("backup", [True, False])
+def test_only_explicit_same_area_backup_counts(backup):
+    primary, spare = "binary_sensor.wohnzimmer", "binary_sensor.zusatz"
+    night = {
+        **CONFIG["night"], "quiet_sensors": [primary, spare],
+        "quiet_backups": {primary: spare} if backup else {},
+    }
+    house = House(config={**CONFIG, "night": night})
+    house.signals.quiet[spare] = False
+    go_to_bed(house)
+    house.run(4)
+    house.signals.quiet[primary] = None
+    house.run(6)
+    assert house.state == (NIGHT if backup else HOME)
+
+
 def test_restart_does_not_shorten_the_quiet_time(house):
     go_to_bed(house)
     house.run(5)
@@ -159,12 +189,14 @@ def test_walk_shortly_before_wake_time_stays_night(house):
     assert house.state == NIGHT
 
 
-def test_awake_before_wake_time_becomes_day(house):
+def test_walk_across_morning_still_requires_the_selected_wake_sensor(house):
     go_to_bed(house)
     house.until("04:56")
     house.motion("wake")
     house.until("05:01")
     house.motion("quiet")
+    assert house.state == NIGHT
+    house.motion("wake")
     assert house.state == HOME
 
 

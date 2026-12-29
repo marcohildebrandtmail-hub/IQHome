@@ -164,6 +164,13 @@ export function bindForm(panel, root) {
       else panel._open.add(key);
       panel._render();
     }));
+  root.querySelectorAll("[data-backup]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const pairs = panel._draft.night.quiet_backups ??= {};
+      if (el.value) pairs[el.dataset.backup] = el.value;
+      else delete pairs[el.dataset.backup];
+      panel._changed(false);
+    }));
   root.querySelectorAll("[data-path]").forEach((el) => {
     if (el.tagName === "BUTTON") return;
     el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {

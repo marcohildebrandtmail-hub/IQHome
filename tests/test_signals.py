@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from custom_components.iqhome.engine import Memory
 from custom_components.iqhome.models import Configuration, Person, Sign
 from custom_components.iqhome.presence import NAME, NONE, OTHER, ROUTER, SOME_CAR
 from custom_components.iqhome.signals import (
@@ -309,6 +310,30 @@ def test_one_true_sign_is_enough():
     assert any_sign(signs, reader({"switch.a": state("off")})) is None
     assert any_sign(signs, reader({"switch.a": state("off"), "switch.b": state("off")})) is False
     assert any_sign([], reader({})) is None
+
+
+def test_guest_keeps_only_the_last_active_source(house):
+    config = Configuration(guest_signs=[Sign("switch.a"), Sign("switch.b")])
+    states = {"switch.a": state("on"), "switch.b": state("off")}
+
+    def update():
+        signals = build_signals(config, {}, reader(states), HOME, KNOWN, 0)
+        house.signals.guest = signals.guest
+        house.signals.guest_sources = signals.guest_sources
+        return house.step()
+
+    update()
+    assert house.engine.memory.guest_why == "„switch.a“"
+    house.engine.memory = Memory.from_dict(house.engine.memory.to_dict())
+    states.clear()
+    update()
+    assert house.engine.memory.guest
+    assert "nicht erreichbar" in house.engine.memory.guest_why
+    states["switch.a"] = state("off")
+    events = update()
+    assert not house.engine.memory.guest
+    assert house.engine.memory.guest_why == ""
+    assert any(e.kind == "guest" and "switch.a" in e.why for e in events)
 
 
 def test_build_signals():

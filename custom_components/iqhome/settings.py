@@ -39,6 +39,9 @@ LABELS = {
     "cameras": "Kameras",
     "motion": "Melder im Haus",
     "robots": "Saugroboter",
+    "garage_motion_entity": "Bewegung in der Garage",
+    "garage_door_entity": "Garagentor",
+    "quiet_backups": "Ersatzmelder",
     # rules
     "yard_m": "Zum Haus gehört alles bis",
     "away_distance_m": "„Weg“ ab",
@@ -198,7 +201,14 @@ def _check(value: Any, kind: Any, name: str, path: Path) -> None:
             deeper = (*path, called) if isinstance(called, str) else path
             _check(item, get_args(kind)[0], name, deeper)
     elif get_origin(kind) is dict:
-        _check_actions(value, path)
+        if name == "quiet_backups":
+            if not isinstance(value, dict) or any(
+                not isinstance(eid, str) or not is_entity(eid)
+                for pair in value.items() for eid in pair
+            ):
+                _fail(path, "Ersatzmelder müssen Entitäten sein")
+        else:
+            _check_actions(value, path)
     elif kind is float:
         number = isinstance(value, int | float) and not isinstance(value, bool)
         if not number or not math.isfinite(value):
@@ -216,7 +226,9 @@ def _check_fields(value: Any, kind: Any, path: Path) -> None:
         deeper = (*path, LABELS.get(item.name, item.name))
         if item.name in value:
             _check(value[item.name], _hints(kind)[item.name], item.name, deeper)
-        elif whole:
+        elif whole and item.name not in (
+            "garage_motion_entity", "garage_door_entity", "quiet_backups"
+        ):
             _fail((*path, LABELS.get(item.name) or item.name), "Das fehlt in den Einstellungen")
         elif item.name == "entity_id":
             _fail(deeper, "Hier fehlt die Entität")
