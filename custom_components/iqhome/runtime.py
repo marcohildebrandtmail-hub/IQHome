@@ -12,12 +12,12 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -90,6 +90,7 @@ class IQHomeRuntime:
         self._unsubs: list[CALLBACK_TYPE] = []
         self._shown: Any = None
         self._shown_evidence: dict[str, list[dict[str, object]]] = {}
+        self._shown_companions: list[dict[str, Any]] = []
         self._saved_state: dict[str, Any] | None = None
         self._saved_at = 0.0
         self._looked_at = 0.0
@@ -136,6 +137,11 @@ class IQHomeRuntime:
             self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._registry_changed),
             self.hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._registry_changed),
             self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._before_stop),
+            async_dispatcher_connect(self.hass, "iqlight_update", self._companion_changed),
+            async_dispatcher_connect(self.hass, "iqalarm_update", self._companion_changed),
+            async_dispatcher_connect(
+                self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._companion_entry_changed
+            ),
         ]
         self._log("system", "IQHome liest mit", f"Version {VERSION}")
         if self.store.restored:
@@ -514,8 +520,21 @@ class IQHomeRuntime:
 
     # ----------------------------------------------------------------- frontend
     @callback
+    def _companion_entry_changed(self, _change: Any, entry: Any) -> None:
+        if getattr(entry, "domain", None) in ("iqlight", "iqalarm"):
+            self._companion_changed()
+
+    @callback
+    def _companion_changed(self) -> None:
+        if not self.ready or self.stopped:
+            return
+        if companion_info(self.hass) != self._shown_companions:
+            self.publish()
+
+    @callback
     def publish(self) -> None:
         self._shown, self._shown_evidence = self._signature(), self._evidence()
+        self._shown_companions = companion_info(self.hass)
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 
     def _signature(self) -> Any:

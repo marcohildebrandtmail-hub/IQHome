@@ -149,7 +149,83 @@ function extrasHtml(panel) {
     </div></section>`;
 }
 
-export function companionHtml(item) {
+function formatTimer(seconds) {
+  const s = Math.max(0, Math.ceil(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${String(m).padStart(2, "0")}:${sec}`;
+}
+
+function lightChipText(room, nowSec) {
+  if (room.source === "switch") return "Schalter";
+  if (room.source === "contact") return "Kontakt";
+  if (room.source === "mode") return "Modus";
+  if (room.source === "scene") return "Szene";
+  if (room.source === "motion") {
+    if (room.motion) return "Automatik";
+    if (Number.isFinite(room.off_at)) return formatTimer(room.off_at - nowSec);
+  }
+  return "An";
+}
+
+function iqlightCockpitHtml(item, nowSec) {
+  const live = item.live;
+  const enabled = live.enabled !== false;
+  const canActivate = Boolean(live.can_activate ?? enabled);
+  const lit = live.lit_rooms || [];
+  const base = live.base_rooms || [];
+  const roomChips = [
+    ...lit.map((r) => {
+      const hasCountdown = r.source === "motion" && !r.motion && Number.isFinite(r.off_at);
+      const detail = escapeHtml(lightChipText(r, nowSec));
+      return `<span class="sign-chip good">${icon("mdi:lightbulb-on")}${escapeHtml(r.name)} · <span${hasCountdown ? ` data-until="${Number(r.off_at)}"` : ""}>${detail}</span></span>`;
+    }),
+    ...(base.length ? [`<span class="sign-chip">${icon("mdi:weather-night")}Grundlicht: ${escapeHtml(shortList(base, 3))}</span>`] : []),
+  ];
+  return `<div class="comp-live">
+    <div class="comp-bar">
+      <button type="button" class="btn btn-sm ${enabled ? "btn-primary" : ""}" data-iqlight-enabled="${!enabled}">
+        ${icon(enabled ? "mdi:power" : "mdi:pause-circle-outline")} ${enabled ? "Automatik an" : "Pausiert"}
+      </button>
+      ${live.lights_on > 0 ? `<button type="button" class="btn btn-sm" data-iqlight-all="false">${icon("mdi:lightbulb-off-outline")} Alle aus (${Number(live.lights_on)})</button>` : ""}
+    </div>
+    ${roomChips.length ? `<div class="signs comp-rooms">${roomChips.join("")}</div>` : '<p class="meta comp-empty">Gerade ist in keinem Raum Licht an.</p>'}
+    ${(live.profiles || []).length ? `<div class="comp-modes">${live.profiles.map((p) => {
+      const active = p.id === live.active_profile_id;
+      return `<button type="button" class="comp-mode ${active ? "active" : ""}" data-iqlight-profile="${escapeHtml(p.id)}" aria-pressed="${active}" ${canActivate ? "" : "disabled"}>
+        ${icon(p.icon)}<span>${escapeHtml(p.name)}</span></button>`;
+    }).join("")}</div>` : ""}
+  </div>`;
+}
+
+function iqalarmCockpitHtml(item, panel) {
+  const live = item.live;
+  const active = Boolean(live.active && live.profile_id);
+  const statusLine = active
+    ? `Scharf: ${live.profile_name || "Aktiv"}${live.stage_name ? ` · ${live.stage_name} (LVL ${Number(live.level || 0)})` : ""}`
+    : "Anlage aus · Live-Beobachtung aktiv";
+  const pendingPin = panel?._alarmPinTarget;
+  return `<div class="comp-live">
+    <p class="meta comp-status">${escapeHtml(statusLine)}${live.warnings > 0 ? ` · <span class="conflict">${Number(live.warnings)} ${live.warnings === 1 ? "Fensterhinweis" : "Fensterhinweise"}</span>` : ""}</p>
+    <div class="comp-modes">
+      <button type="button" class="comp-mode ${!active ? "active" : ""}" data-iqalarm-disarm="true" aria-pressed="${!active}">
+        ${icon("mdi:shield-off-outline")}<span>Aus</span></button>
+      ${(live.profiles || []).map((p) => {
+        const selected = active && live.profile_id === p.id;
+        return `<button type="button" class="comp-mode ${selected ? "active" : ""}" data-iqalarm-profile="${escapeHtml(p.id)}" aria-pressed="${selected}">
+          ${icon(p.icon)}<span>${escapeHtml(p.name)}</span></button>`;
+      }).join("")}
+    </div>
+    ${pendingPin ? `<form class="comp-pin" id="iqalarm-pin-form">
+      <input id="iqalarm-pin" type="password" inputmode="numeric" placeholder="IQAlarm-PIN eingeben" aria-label="IQAlarm-PIN" autocomplete="off" required>
+      <button type="submit" class="btn btn-sm btn-primary">Bestätigen</button>
+      <button type="button" class="btn btn-sm" id="iqalarm-pin-cancel">Abbrechen</button>
+    </form>` : ""}
+  </div>`;
+}
+
+export function companionHtml(item, panel = null, nowSec = Date.now() / 1000) {
   const state = companionState(item.domain, item.state);
   const badge = !item.installed
     ? '<span class="badge">nicht installiert</span>'
@@ -162,9 +238,21 @@ export function companionHtml(item) {
     <span class="box-title"><strong>${escapeHtml(item.name)}</strong>
       <span class="meta">${item.installed ? escapeHtml([item.version && `Version ${item.version}`, state].filter(Boolean).join(" · ")) : "Eigene Integration, einzeln installierbar"}</span></span>
     ${badge}`;
-  return item.path
-    ? `<button class="section companion" data-path="${escapeHtml(item.path)}">${body}</button>`
-    : `<a class="section companion" href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${body}</a>`;
+  if (!item.live) {
+    return item.path
+      ? `<button class="section companion" data-path="${escapeHtml(item.path)}">${body}</button>`
+      : `<a class="section companion" href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${body}</a>`;
+  }
+  const openBtn = item.path
+    ? `<button type="button" class="btn btn-sm" data-path="${escapeHtml(item.path)}">Öffnen ${icon("mdi:arrow-right")}</button>`
+    : "";
+  const cockpit = item.domain === "iqlight"
+    ? iqlightCockpitHtml(item, nowSec)
+    : iqalarmCockpitHtml(item, panel);
+  return `<section class="section companion-card">
+    <div class="comp-head">${body}${openBtn}</div>
+    ${cockpit}
+  </section>`;
 }
 
 /** The steps IQHome would have taken. */
@@ -209,10 +297,28 @@ function lastChangeHtml(st, name) {
 export function renderStart(panel) {
   const st = panel._state;
   const name = (id) => nameOf(panel._hass, id);
+  const nowSec = Date.now() / 1000;
   return `${bannerHtml(st)}${setupHtml(st)}
     <div class="grid">${personsHtml(panel)}${extrasHtml(panel)}</div>
-    <div class="grid">${st.companions.map(companionHtml).join("")}</div>
+    <div class="grid">${st.companions.map((item) => companionHtml(item, panel, nowSec)).join("")}</div>
     ${lastChangeHtml(st, name)}`;
+}
+
+async function callCompanion(panel, message, doneText = "") {
+  try {
+    await panel._hass.callWS(message);
+    if (doneText) panel._toast?.(doneText);
+  } catch (err) {
+    panel._toast?.(err?.message || String(err), true);
+  }
+}
+
+export function tickStart(root) {
+  if (!root) return;
+  const nowSec = Date.now() / 1000;
+  root.querySelectorAll("[data-until]").forEach((el) => {
+    el.textContent = formatTimer(Number(el.dataset.until) - nowSec);
+  });
 }
 
 export function bindStart(panel, root) {
@@ -244,6 +350,64 @@ export function bindStart(panel, root) {
   root.querySelector("#end-vacation")?.addEventListener("click", () => panel._press({ button: "end_vacation" }));
   root.querySelectorAll("[data-path]").forEach((el) =>
     el.addEventListener("click", () => panel._navigate(el.dataset.path)));
+  root.querySelectorAll("[data-iqlight-enabled]").forEach((el) =>
+    el.addEventListener("click", () => callCompanion(panel, {
+      type: "iqlight/set_enabled", enabled: el.dataset.iqlightEnabled === "true",
+    })));
+  root.querySelectorAll("[data-iqlight-all]").forEach((el) =>
+    el.addEventListener("click", () => callCompanion(panel, {
+      type: "iqlight/lights/switch_all", on: el.dataset.iqlightAll === "true",
+    }, "Alle Lichter ausgeschaltet")));
+  root.querySelectorAll("[data-iqlight-profile]").forEach((el) =>
+    el.addEventListener("click", () => callCompanion(panel, {
+      type: "iqlight/profile/activate", profile_id: el.dataset.iqlightProfile,
+    })));
+  const alarmLive = panel._state?.companions?.find((c) => c.domain === "iqalarm")?.live;
+  root.querySelectorAll("[data-iqalarm-disarm]").forEach((el) =>
+    el.addEventListener("click", () => {
+      if (!alarmLive?.active) return;
+      if (alarmLive.pin_required) {
+        panel._alarmPinTarget = { disarm: true };
+        panel._render();
+        panel.shadowRoot?.getElementById("iqalarm-pin")?.focus();
+        return;
+      }
+      callCompanion(panel, { type: "iqalarm/set_mode", mode: "inactive" }, "IQAlarm entschärft");
+    }));
+  root.querySelectorAll("[data-iqalarm-profile]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const profileId = el.dataset.iqalarmProfile;
+      const switching = Boolean(alarmLive?.active && alarmLive.profile_id !== profileId);
+      if (switching && alarmLive?.pin_required) {
+        panel._alarmPinTarget = { profileId, switching: true };
+        panel._render();
+        panel.shadowRoot?.getElementById("iqalarm-pin")?.focus();
+        return;
+      }
+      panel._alarmPinTarget = null;
+      callCompanion(panel, {
+        type: "iqalarm/arm_profile", profile_id: profileId, switch_active: switching,
+      });
+    }));
+  root.querySelector("#iqalarm-pin-cancel")?.addEventListener("click", () => {
+    panel._alarmPinTarget = null;
+    panel._render();
+  });
+  root.querySelector("#iqalarm-pin-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const code = root.querySelector("#iqalarm-pin")?.value?.trim();
+    const target = panel._alarmPinTarget;
+    if (!code || !target) return;
+    panel._alarmPinTarget = null;
+    if (target.disarm) {
+      await callCompanion(panel, { type: "iqalarm/set_mode", mode: "inactive", code }, "IQAlarm entschärft");
+    } else {
+      await callCompanion(panel, {
+        type: "iqalarm/arm_profile", profile_id: target.profileId, switch_active: true, code,
+      });
+    }
+    panel._render();
+  });
 }
 
 export const START_CSS = `
@@ -292,6 +456,24 @@ export const START_CSS = `
 .companion { display: flex; align-items: center; gap: 12px; text-align: left; text-decoration: none; color: inherit; width: 100%; }
 .companion:hover { border-color: var(--iq-link); }
 .companion .meta { display: block; }
+.companion-card { display: flex; flex-direction: column; gap: 12px; }
+.comp-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.comp-head .meta { display: block; }
+.comp-live { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px solid var(--iq-line); }
+.comp-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.comp-rooms { margin-bottom: 0; }
+.comp-empty, .comp-status { margin: 0; }
+.comp-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.comp-mode {
+  appearance: none; border: 1px solid var(--iq-line); background: var(--iq-soft); color: var(--iq-ink);
+  border-radius: 10px; padding: 6px 10px; min-height: 36px; font-size: 12.5px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.comp-mode ha-icon { --mdc-icon-size: 16px; }
+.comp-mode:hover:not(:disabled) { border-color: var(--iq-link); }
+.comp-mode.active { background: var(--iq-tint); border-color: var(--iq-link); color: var(--iq-link); }
+.comp-pin { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.comp-pin input { flex: 1; min-width: 150px; min-height: 36px; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--iq-line); background: var(--iq-soft); }
 .would { margin-top: 10px; font-weight: 600; }
 .steps { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 7px; }
 .steps .meta { display: block; }

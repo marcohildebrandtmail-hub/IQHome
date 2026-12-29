@@ -149,6 +149,30 @@ test("tiles open the page, or GitHub when it is not installed", () => {
   assert.match(companionHtml(tile), /data-path="\/iqalarm"[\s\S]*Version 2\.0 · Unscharf[\s\S]*Update v2\.1/);
   const missing = companionHtml({ ...tile, installed: false, path: "" });
   assert.match(missing, /href="https:\/\/x"[\s\S]*nicht installiert/);
+
+  const liveLight = companionHtml({
+    domain: "iqlight", name: "IQLight", icon: "mdi:lightbulb-group", installed: true, loaded: true,
+    version: "0.49", new_version: "", state: "Natürliches Licht", path: "/iqlight", url: "https://x",
+    live: {
+      enabled: true, can_activate: true, active_profile_id: "normal", active_profile_name: "Natürliches Licht",
+      lights_on: 2, lit_rooms: [{ id: "k", name: "Küche", source: "switch", motion: false, off_at: null }],
+      base_rooms: ["Flur"], profiles: [{ id: "normal", name: "Natürliches Licht", icon: "mdi:sun", color: "#3b82f6" }],
+    },
+  });
+  assert.match(liveLight, /Küche · <span>Schalter<\/span>/);
+  assert.match(liveLight, /Grundlicht: Flur/);
+  assert.match(liveLight, /data-iqlight-profile="normal"/);
+
+  const liveAlarm = companionHtml({
+    ...tile,
+    live: {
+      active: true, profile_id: "armed_night", profile_name: "Nacht", level: 1, stage_name: "Sicher",
+      pin_required: true, warnings: 1, profiles: [{ id: "armed_night", name: "Nacht", icon: "mdi:weather-night" }],
+    },
+  });
+  assert.match(liveAlarm, /Scharf: Nacht · Sicher \(LVL 1\)/);
+  assert.match(liveAlarm, /1 Fensterhinweis/);
+  assert.match(liveAlarm, /data-iqalarm-profile="armed_night"/);
 });
 
 test("a group tells in one line what happens", () => {

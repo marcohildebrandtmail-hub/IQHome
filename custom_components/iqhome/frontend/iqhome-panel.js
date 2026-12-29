@@ -6,7 +6,7 @@ import {
   HISTORY_CSS, bindCompare, bindLog, refreshLog, renderCompare, renderLog,
 } from "./iqhome-history.js";
 import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js";
-import { START_CSS, bindStart, renderStart } from "./iqhome-start.js";
+import { START_CSS, bindStart, renderStart, tickStart } from "./iqhome-start.js";
 import {
   callSave, clone, escapeHtml, icon, liveSubscription, rememberFocus, restoreFocus,
 } from "./iqhome-utils.js";
@@ -54,9 +54,15 @@ class IQHomePanel extends HTMLElement {
   connectedCallback() {
     this._frame();
     if (this._hass && !this._disconnect) this._connect();
+    clearInterval(this._ticker);
+    this._ticker = setInterval(() => {
+      if (this._tab === "start") tickStart(this.shadowRoot);
+    }, 1000);
   }
 
   disconnectedCallback() {
+    clearInterval(this._ticker);
+    this._ticker = null;
     this._disconnect?.();
     this._disconnect = null;
   }
@@ -84,7 +90,7 @@ class IQHomePanel extends HTMLElement {
       if (!this._dirty && before.revision !== state.revision) this._render();
     } else if (this._tab === "log") {
       refreshLog(this);
-    } else if (this.shadowRoot.activeElement?.id !== "guest-until") {
+    } else if (!["guest-until", "iqalarm-pin"].includes(this.shadowRoot.activeElement?.id)) {
       this._render();
     }
   }
@@ -153,10 +159,36 @@ class IQHomePanel extends HTMLElement {
   }
 
   _navigate(path) {
+    if (path !== "/" && this._dirty && !window.confirm("Ungespeicherte Änderungen verwerfen?")) return;
     window.history.pushState(null, "", path);
     const event = new Event("location-changed", { bubbles: true, composed: true });
     event.detail = { replace: false };
     window.dispatchEvent(event);
+  }
+
+  _renderAppSwitch() {
+    const box = this.shadowRoot?.getElementById("iq-app-switch");
+    if (!box) return;
+    const companions = (this._state?.companions || []).filter((c) => c.installed && c.path);
+    const sig = companions.map((c) => `${c.domain}:${c.path}`).join("|");
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    if (!companions.length) {
+      box.innerHTML = "";
+      return;
+    }
+    const shorts = { iqlight: "Licht", iqalarm: "Alarm" };
+    const apps = [
+      { id: "iqhome", long: "IQHome", short: "Home", icon: "mdi:home-heart", active: true },
+      ...companions.map((c) => ({
+        id: c.domain, long: c.name, short: shorts[c.domain] || c.name, icon: c.icon, path: c.path,
+      })),
+    ];
+    box.innerHTML = apps.map((app) => (app.active
+      ? `<span class="iq-app-pill active" aria-current="page">${icon(app.icon)}<span class="app-long">${escapeHtml(app.long)}</span><span class="app-short">${escapeHtml(app.short)}</span></span>`
+      : `<button type="button" class="iq-app-pill" data-app-path="${escapeHtml(app.path)}" title="Zu ${escapeHtml(app.long)} wechseln">${icon(app.icon)}<span class="app-long">${escapeHtml(app.long)}</span><span class="app-short">${escapeHtml(app.short)}</span></button>`)).join("");
+    box.querySelectorAll("[data-app-path]").forEach((btn) =>
+      btn.addEventListener("click", () => this._navigate(btn.dataset.appPath)));
   }
 
   /** The bar at the top is drawn once, so its buttons always react. */
@@ -167,6 +199,7 @@ class IQHomePanel extends HTMLElement {
         <button class="ha-nav-btn" id="btn-ha-menu" title="Seitenmenü öffnen" aria-label="Seitenmenü öffnen">
           <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"></path></svg></button>
         <div class="ha-nav-brand" title="IQHome ${FRONTEND_VERSION}">${LOGO}<span class="ha-nav-title">IQHome</span></div>
+        <div id="iq-app-switch" class="iq-app-switch" role="navigation" aria-label="IQ-Apps"></div>
         <button class="ha-nav-btn" id="btn-ha-home" title="Zur Startseite" aria-label="Zur Startseite von Home Assistant">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"></path><path d="M5 9.5V20h14V9.5"></path></svg></button>
       </header></div>
@@ -191,6 +224,7 @@ class IQHomePanel extends HTMLElement {
 
   _render() {
     this._frame();
+    this._renderAppSwitch();
     const root = this.shadowRoot;
     root.querySelectorAll("[data-tab]").forEach((el) => {
       const active = el.dataset.tab === this._tab;

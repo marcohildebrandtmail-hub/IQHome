@@ -74,3 +74,88 @@ def test_the_page_of_the_companion(hass, panels, path):
         name: SimpleNamespace(config_panel_domain=domain) for name, domain in panels.items()
     }
     assert _info(hass, "iqlight")["path"] == path
+
+
+def test_live_cockpit_details_from_loaded_companions(hass):
+    light_entry = MockConfigEntry(domain="iqlight")
+    light_entry.add_to_hass(hass)
+    light_entry.mock_state(hass, ConfigEntryState.LOADED)
+    light_entry.runtime_data = SimpleNamespace(
+        stopped=False,
+        snapshot=lambda: {
+            "enabled": True,
+            "can_activate": True,
+            "active_profile_id": "normal",
+            "active_profile_name": "Natürliches Licht",
+            "profiles": [
+                {
+                    "id": "normal",
+                    "name": "Natürliches Licht",
+                    "icon": "mdi:sun",
+                    "color": "#3b82f6",
+                }
+            ],
+            "rooms": [{"id": "kitchen", "name": "Küche"}, {"id": "hall", "name": "Flur"}],
+            "room_status": {
+                "kitchen": {
+                    "groups": [
+                        {
+                            "lights": ["light.k"],
+                            "lights_on": ["light.k"],
+                            "base_lights": [],
+                            "source": "switch",
+                        }
+                    ]
+                },
+                "hall": {
+                    "groups": [
+                        {
+                            "lights": ["light.h"],
+                            "lights_on": ["light.h"],
+                            "base_lights": ["light.h"],
+                            "source": "base",
+                        }
+                    ]
+                },
+            },
+        },
+    )
+
+    alarm_entry = MockConfigEntry(domain="iqalarm")
+    alarm_entry.add_to_hass(hass)
+    alarm_entry.mock_state(hass, ConfigEntryState.LOADED)
+    alarm_entry.runtime_data = SimpleNamespace(
+        stopped=False,
+        snapshot=lambda: {
+            "pin_required": True,
+            "information": [{"room_id": "kitchen"}],
+            "status": {
+                "active": True,
+                "profile_id": "armed_night",
+                "profile_name": "Nacht",
+                "level": 1,
+                "stage_name": "Sicher",
+            },
+            "config": {
+                "profiles": {"armed_night": {"name": "Nacht", "reactions_enabled": True}}
+            },
+        },
+    )
+
+    light = _info(hass, "iqlight")["live"]
+    assert light["lights_on"] == 2
+    assert light["lit_rooms"] == [
+        {"id": "kitchen", "name": "Küche", "source": "switch", "motion": False, "off_at": None}
+    ]
+    assert light["base_rooms"] == ["Flur"]
+    assert light["profiles"][0]["id"] == "normal"
+
+    alarm = _info(hass, "iqalarm")["live"]
+    assert (alarm["active"], alarm["profile_id"], alarm["pin_required"], alarm["warnings"]) == (
+        True,
+        "armed_night",
+        True,
+        1,
+    )
+    assert alarm["profiles"][0]["name"] == "Nacht"
+

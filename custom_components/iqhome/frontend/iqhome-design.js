@@ -46,6 +46,28 @@ h1, h2, h3, h4, p { margin: 0; }
 .ha-nav { gap: 12px; min-height: 68px; }
 .ha-nav-brand { gap: 10px; margin-right: auto; }
 .ha-nav-title { font-size: 22px; letter-spacing: -.7px; font-weight: 700; }
+.iq-app-switch {
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px;
+  border-radius: 12px; background: var(--iq-soft); border: 1px solid var(--iq-line);
+}
+.iq-app-switch:empty { display: none; }
+.iq-app-pill {
+  appearance: none; border: none; background: transparent; color: var(--iq-muted);
+  font-size: 12.5px; font-weight: 600; padding: 5px 10px; min-height: 32px; border-radius: 9px;
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+}
+.iq-app-pill ha-icon { --mdc-icon-size: 16px; }
+.iq-app-pill:hover { color: var(--iq-ink); background: var(--iq-surface); }
+.iq-app-pill.active { background: var(--iq-primary); color: #fff; cursor: default; }
+.iq-app-pill .app-short { display: none; }
+@container panel (max-width: 620px) {
+  .iq-app-pill .app-long { display: none; }
+  .iq-app-pill .app-short { display: inline; }
+  .iq-app-pill { padding: 5px 8px; font-size: 12px; }
+}
+@container panel (max-width: 400px) {
+  .ha-nav-brand .ha-nav-title { display: none; }
+}
 .ha-nav-btn {
   border: none; background: transparent; border-radius: 10px;
   justify-content: center; width: 40px; height: 40px; color: var(--iq-muted);
