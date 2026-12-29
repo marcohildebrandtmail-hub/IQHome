@@ -55,6 +55,35 @@ def go_to_bed(house: House) -> None:
     house.motion("bed")
 
 
+@pytest.mark.parametrize("first", ["04:59", "07:20", "07:38"])
+def test_wake_requires_two_recent_distinct_sensors(first):
+    bath = "binary_sensor.bad"
+    night = {**CONFIG["night"], "wake_sensors": ["binary_sensor.treppe", bath]}
+    house = House(config={**CONFIG, "night": night})
+    house.signals.wake[bath] = False
+    go_to_bed(house)
+    house.until(first)
+    house.pulse("wake", bath)
+    if first == "04:59":
+        house.until("05:01")
+    elif first == "07:20":
+        house.run(10)
+    else:
+        house.run(4)
+        house.pulse("wake", bath)
+        house.signals.wake["binary_sensor.treppe"] = None
+        house.step()
+        house.motion("wake")
+        assert house.state == NIGHT
+        house.motion("wake")
+        assert house.state == HOME
+        return
+    house.motion("wake")
+    assert house.state == NIGHT
+    house.pulse("wake", bath)
+    assert house.state == HOME
+
+
 def test_night_after_bed_and_nine_quiet_minutes(house):
     go_to_bed(house)
     house.run(7)

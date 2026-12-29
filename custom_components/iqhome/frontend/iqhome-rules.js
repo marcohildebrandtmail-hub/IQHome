@@ -141,7 +141,7 @@ function sections(panel) {
         ${field("Ruhe im Haus (Min.)", "rules.quiet_minutes", rules.quiet_minutes, number(1))}</div>
         <h4>Melder am Bett</h4>${entityList(panel, "night.bed_sensors", MOTION, "Melder suchen")}
         <h4>Melder im übrigen Haus</h4><p class="meta">Hier muss Ruhe sein.</p>${entityList(panel, "night.quiet_sensors", MOTION, "Melder suchen")}
-        <h4>Melder auf dem Weg nach unten</h4><p class="meta">Bewegung hier heißt aufgestanden. Ohne Auswahl zählen alle Melder im übrigen Haus.</p>${entityList(panel, "night.wake_sensors", MOTION, "Melder suchen")}
+        <h4>Melder auf dem Weg nach unten</h4><p class="meta">Bei mehreren Meldern müssen ab der Aufstehzeit zwei verschiedene innerhalb der Ruhezeit auslösen. Bei einem reicht eine Bewegung. Ohne Auswahl zählen alle Melder im übrigen Haus.</p>${entityList(panel, "night.wake_sensors", MOTION, "Melder suchen")}
         <h4>Handy lädt</h4><p class="meta">Hilft, wenn der Melder am Bett nichts gesehen hat.</p>${signList(panel, "night.charging", "Ladezustand suchen", { persons: true })}
         <h4>Jemand ist noch wach</h4><p class="meta">Zum Beispiel ein laufender Fernseher. Dann zählt das ladende Handy nicht.</p>${signList(panel, "night.awake", "Gerät suchen")}`,
     }],
@@ -156,7 +156,7 @@ function sections(panel) {
       icon: "mdi:account-clock", title: "Besuch von Hand", meta: `endet am nächsten Morgen um ${escapeHtml(rules.guest_ends)} Uhr`,
       body: () => `<p class="meta">Der Schalter auf der Startseite endet von selbst. Sind alle weg und niemand kommt ins Haus, endet er schon nach 15 Minuten.</p>
         <div class="form-grid gap">${field("Endet am nächsten Morgen um", "rules.guest_ends", rules.guest_ends, { type: "time" })}</div>
-        <h4>Auch Besuch, wenn</h4><p class="meta">Zum Beispiel ein Schalter, den ihr schon habt. Im leeren Haus hält er höchstens eine Stunde.</p>${signList(panel, "guest_signs", "Helfer oder Sensor suchen")}`,
+        <h4>Auch Besuch, wenn</h4><p class="meta">Zum Beispiel ein Schalter, den ihr schon habt. Das Protokoll zeigt die aktiven Quellen und meldet, wenn eine davon nicht mehr erreichbar ist.</p>${signList(panel, "guest_signs", "Helfer oder Sensor suchen")}`,
     }],
     ["vacation", {
       icon: "mdi:palm-tree", title: "Urlaub",

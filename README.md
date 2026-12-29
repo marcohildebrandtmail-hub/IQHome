@@ -44,6 +44,7 @@ Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür
 ## Besuch
 
 - **Bekannter Besuch** wird unter **Regeln** mit Namen eingetragen und wie eine Person erkannt, mit oder ohne App.
+- **Besuch über Sensoren** wird mit der Quelle protokolliert. Fällt ein aktives Signal aus, bleibt sein letzter Stand sichtbar. Meldet es wieder „aus“, hält ein anderer, zuvor inaktiver Sensor den Besuch auch bei einem Ausfall nicht fest.
 - **Besuch von Hand** ist der Schalter auf der Startseite. Er endet von selbst nach der Nacht um 10 Uhr oder an dem Tag, den du einträgst. Schaltest du ihn erst nach Mitternacht ein, ist das noch derselbe Morgen. Sind alle weg und niemand kommt ins Haus, endet er schon nach 15 Minuten.
 
 ## Zustände des Hauses
@@ -54,7 +55,7 @@ Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür
 | Nacht | ab 21 Uhr zuletzt Bewegung am Bett war und danach 9 Minuten Ruhe im übrigen Haus, oder Knopf „Gute Nacht“ | ab 5 Uhr jemand aufsteht, oder Knopf „Aufgestanden“ |
 | Urlaub | um 22 Uhr alle über 70 km weg sind, ganz von allein | der Erste wieder da ist, oder Knopf „Urlaub beenden“ |
 
-Vor 5 Uhr zählt Aufstehen nur als kurzer Gang. Alle Zeiten und Entfernungen sind einstellbar.
+Vor 5 Uhr zählt Aufstehen nur als kurzer Gang. Ab der eingestellten Aufstehzeit müssen bei mehreren Aufstehmeldern zwei verschiedene Melder innerhalb der Ruhezeit (standardmäßig 9 Minuten) neu auslösen. Bei einem Melder reicht eine Bewegung. Ohne Auswahl zählt Bewegung im übrigen Haus. Alle Zeiten und Entfernungen sind einstellbar.
 
 ## Die Seite
 

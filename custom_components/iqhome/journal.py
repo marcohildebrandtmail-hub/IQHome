@@ -14,7 +14,7 @@ MAX_ENTRIES = 6000
 # Topic → kinds of entries. Entries of 0.1 (conflict, reminder) stay readable.
 TOPICS = {
     "persons": ("person", "place", "conflict"),
-    "guest": ("guest", "reminder"),
+    "guest": ("guest", "guest_source", "reminder"),
     "house": ("house", "still", "check"),
     "night": ("walk", "child"),
     "vacation": ("approach",),

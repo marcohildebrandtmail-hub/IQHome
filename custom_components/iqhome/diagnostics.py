@@ -15,7 +15,7 @@ from .runtime import IQHomeRuntime
 
 MAX_ENTRIES = 300
 # Never needed to find a mistake: who pressed, which automation, how things are called.
-_LEFT_OUT = {"guest_by", "by", "note", "learned", "hotspots", "wifi_seen"}
+_LEFT_OUT = {"guest_active", "guest_by", "by", "note", "learned", "hotspots", "wifi_seen"}
 _MAC = re.compile(r"(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}", re.IGNORECASE)
 _ENTITY = re.compile(r"\b[a-z_]+\.[a-z0-9_]+\b")
 _PRESSED_BY = re.compile(r"(?<=von Hand eingeschaltet) \(.*\)")

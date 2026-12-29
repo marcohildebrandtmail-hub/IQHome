@@ -73,6 +73,7 @@ class Signals:
     charging: set[str] = field(default_factory=set)
     awake: bool = False
     guest: bool | None = None
+    guest_sources: dict[str, tuple[str, bool | None]] = field(default_factory=dict)
     children: dict[str, bool | None] = field(default_factory=dict)
     # Around the house. Doors: open, cameras: a person, inside: motion only people cause.
     doors: dict[str, bool | None] = field(default_factory=dict)
@@ -118,6 +119,7 @@ class Memory:
     # A date was chosen on purpose: then it also stays while the house is empty.
     guest_long: bool = False
     guest_signal: bool = False
+    guest_active: dict[str, str] = field(default_factory=dict)
     guest_signal_at: float | None = None
     # Since when all residents are away.
     empty_since: float | None = None
@@ -214,6 +216,7 @@ class Engine:
         self.config = config
         self.memory = memory or Memory()
         # Last known state of every motion sensor. Empty after a restart.
+        self._wake_seen: dict[str, float] = {}
         self._motion: dict[str, dict[str, bool | None]] = {"bed": {}, "quiet": {}, "wake": {}}
         self._seen: dict[str, dict[str, bool | None]] = {}
         # What doors, cameras, cars and phones did lately: (time, text, person id or "").
@@ -230,6 +233,7 @@ class Engine:
         self._forget_removed()
 
     def set_config(self, config: Configuration) -> None:
+        self._wake_seen.clear()
         before, names = self.config.house.wifi_names, config.house.wifi_names
         for name in names:
             self.memory.wifi_seen.pop(name, None)
@@ -269,7 +273,7 @@ class Engine:
             self.memory.empty_since = ts
         self._see_guest(signals, now, ts)
         self._see_children(signals, ts)
-        woke, moved = self._see_motion(signals, ts)
+        woke, moved = self._see_motion(signals, ts, now)
         self._see_house(signals, now, ts, arrived, woke, moved)
         events, self._events = self._events, []
         return events
@@ -505,10 +509,20 @@ class Engine:
     # -------------------------------------------------------- guests, children
     def _see_guest(self, signals: Signals, now: datetime, ts: float) -> None:
         mem = self.memory
-        if signals.guest is not None:
-            if signals.guest and not mem.guest_signal:
+        # Only an unreadable sign that was itself active can retain its last state.
+        active = {
+            key: name if value else mem.guest_active[key]
+            for key, (name, value) in signals.guest_sources.items()
+            if value or (value is None and key in mem.guest_active)
+        }
+        signal = signals.guest
+        if signals.guest_sources and (mem.guest_active or active):
+            signal = bool(active)
+        mem.guest_active = active
+        if signal is not None:
+            if signal and not mem.guest_signal:
                 mem.guest_signal_at = ts
-            mem.guest_signal = signals.guest
+            mem.guest_signal = signal
         if mem.guest_manual and (why := self._guest_over(now, ts)):
             mem.guest_manual, mem.guest_until = False, None
             self._event("guest", "„Besuch“ von Hand ist beendet", why, guest=False)
@@ -516,17 +530,32 @@ class Engine:
         if known:
             why = f"{join_names(known)} {'sind' if len(known) > 1 else 'ist'} da"
         elif mem.guest_signal and self._guest_counts(mem.guest_signal_at, now, ts):
-            why = "ein Zeichen für Besuch"
+            sources = [
+                f"„{name}“"
+                + (
+                    " (zuletzt aktiv, jetzt nicht erreichbar)"
+                    if signals.guest_sources[key][1] is None
+                    else ""
+                )
+                for key, name in active.items()
+            ]
+            why = join_names(sources) if sources else "ein Zeichen für Besuch"
         elif mem.guest_manual and self._guest_counts(mem.guest_manual_at, now, ts):
             why = "von Hand eingeschaltet" + (f" ({mem.guest_by})" if mem.guest_by else "")
         else:
             why = ""
         guest = bool(why)
-        if why:
-            mem.guest_why = why
+        previous, mem.guest_why = mem.guest_why, why
         if guest != mem.guest:
             mem.guest, mem.guest_since = guest, ts
-            self._event("guest", "Besuch ist da" if guest else "Besuch ist weg", why, guest=guest)
+            self._event(
+                "guest",
+                "Besuch ist da" if guest else "Besuch ist weg",
+                why or previous,
+                guest=guest,
+            )
+        elif guest and why != previous:
+            self._event("guest_source", "Grund für Besuch geändert", why)
 
     def _guest_counts(self, started: float | None, now: datetime, ts: float) -> bool:
         """A switch alone must never keep an empty house occupied."""
@@ -569,7 +598,7 @@ class Engine:
             )
 
     # ------------------------------------------------------------------- motion
-    def _see_motion(self, signals: Signals, ts: float) -> tuple[bool, bool]:
+    def _see_motion(self, signals: Signals, ts: float, now: datetime) -> tuple[bool, bool]:
         """Remember when and where somebody moved.
 
         Returns (somebody seems to get up, somebody moved outside the bedroom).
@@ -583,7 +612,10 @@ class Engine:
         started: dict[str, bool] = {}
         for name in ("bed", "quiet", "wake"):
             before, current = self._motion[name], dict(getattr(signals, name))
-            started[name] = any(on and before.get(eid) is False for eid, on in current.items())
+            edges = [eid for eid, on in current.items() if on and before.get(eid) is False]
+            started[name] = bool(edges)
+            if name == "wake" and mem.house == NIGHT and not self._still_night(now):
+                self._wake_seen.update(dict.fromkeys(edges, ts))
             if any(current.values()) or any(before.values()):
                 if name == "bed":
                     mem.bed_at = ts
@@ -644,6 +676,7 @@ class Engine:
         mem = self.memory
         before = mem.house
         mem.house, mem.house_since, mem.house_why = state, ts, why
+        self._wake_seen.clear()
         mem.walk_since = None
         if state == VACATION:
             mem.approach_armed = mem.approach_done = False
@@ -756,7 +789,14 @@ class Engine:
     ) -> None:
         mem, rules = self.memory, self.config.rules
         if not self._still_night(now):
-            if woke or (moved and mem.walk_since is not None):
+            if len(set(self.config.night.wake_sensors)) > 1:
+                recent = sum(
+                    0 <= ts - at < rules.quiet_minutes * 60 for at in self._wake_seen.values()
+                )
+                if woke and recent >= 2:
+                    self._get_up("Zwei verschiedene Aufstehmelder haben Bewegung erkannt", ts)
+                    return
+            elif woke or (moved and mem.walk_since is not None):
                 self._get_up("Jemand ist aufgestanden", ts)
                 return
         elif (woke or arrived) and mem.walk_since is None:
