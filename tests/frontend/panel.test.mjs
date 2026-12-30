@@ -4,7 +4,7 @@ import test from "node:test";
 // Just enough of a browser to load the page. Drawing is left out, saving is what counts here.
 let Panel;
 globalThis.HTMLElement = class {
-  attachShadow() { this.shadowRoot = { activeElement: null }; }
+  attachShadow() { this.shadowRoot = { activeElement: null, querySelectorAll: () => [] }; }
 };
 globalThis.customElements = { get: () => undefined, define: (tag, cls) => { Panel = cls; } };
 await import("../../custom_components/iqhome/frontend/iqhome-panel.js");

@@ -5,7 +5,7 @@ import { groupMeta } from "../../custom_components/iqhome/frontend/iqhome-device
 import { TOPICS, entriesHtml, recordHtml, renderCompare, scoreText, verdictOf } from "../../custom_components/iqhome/frontend/iqhome-history.js";
 import { bindStart, companionHtml, guestText, realHtml, renderStart, stepsHtml, withoutSigns } from "../../custom_components/iqhome/frontend/iqhome-start.js";
 
-import { renderRules, versionsHtml } from "../../custom_components/iqhome/frontend/iqhome-rules.js";
+import { bindRules, refreshRules, renderRules, versionsHtml } from "../../custom_components/iqhome/frontend/iqhome-rules.js";
 import { newCar, newPerson } from "../../custom_components/iqhome/frontend/iqhome-utils.js";
 
 const FOLDER = new URL("../../custom_components/iqhome/", import.meta.url);
@@ -248,16 +248,106 @@ test("every box of the rules can be drawn", () => {
   view._draft.cars = [{ ...newCar(), id: "rot", name: "Rotes Auto", drivers: ["anna"] }];
   view._draft.children = [{ id: "kim", name: "Kim", signs: [{ entity_id: "switch.kim", test: "contains", value: "x" }] }];
   view._draft.rules = { ...view._draft.rules, yard_m: 100, away_distance_m: 500, guest_ends: "10:00" };
-  for (const key of ["persons", "guests", "cars", "house", "wifi", "distance", "night", "children", "guest", "vacation", "openings", "compare", "backup", "more-anna", "more-gast"]) view._open.add(key);
+  for (const key of ["persons", "guests", "cars", "house", "wifi", "distance", "night", "children", "guest", "vacation", "openings", "compare", "backup", ...["app", "wifi", "position", "car", "here"].flatMap((sign) => [`sign-anna-${sign}`, `sign-gast-${sign}`]), "more-anna", "more-gast"]) view._open.add(key);
   const html = renderRules(view);
   assert.doesNotMatch(html, /undefined|NaN|\[object/);
-  assert.match(html, /Annas Handy<small>alle nützlichen Sensoren gefunden/);
+  assert.match(html, /Annas Handy<small>liefert WLAN, Standort und Auto-Bluetooth/);
   assert.match(html, /aa:bb:cc:00:11:22, vom Router noch nicht gemeldet/);
   assert.match(html, /data-path="persons\.0\.device_name" value="" placeholder="Klapphandy"/);
   assert.match(html, /data-member="cars\.0\.drivers" value="anna" checked/);
   assert.match(html, /Euer WLAN<\/strong><span class="meta">Heim</);
   assert.match(html, /bisher 1 Kennung\./);
   assert.match(html, /data-picker="guests\.0\.old_signs"/);
+});
+
+/** The signs in the box of one person: what is used, and what is only offered. */
+function signsOf(view, id) {
+  const html = renderRules(view);
+  const rows = [...html.matchAll(new RegExp(`data-box="sign-${id}-(\\w+)"[\\s\\S]*?<strong>(.*?)</strong>[\\s\\S]*?</summary>`, "g"))];
+  return {
+    html,
+    used: Object.fromEntries(rows.map(([all, sign, value]) => [sign, [value, all.match(/class="badge[^>]*>(.*?)</)?.[1] || ""]])),
+    offered: [...html.matchAll(new RegExp(`data-show="sign-${id}-(\\w+)"`, "g"))].map((hit) => hit[1]),
+  };
+}
+
+function rulesPanel({ person = {}, seen = {}, guest = {}, seenGuest = {} } = {}) {
+  const view = panel({ persons: [{ ...anna, ...seen }], guests: [{ ...gast, ...seenGuest }] });
+  const { config } = view._state;
+  Object.assign(config.persons[0], person);
+  config.guests = [{ ...newPerson(), id: "gast", name: "Gast", network_signs: [{ entity_id: "binary_sensor.ping", test: "on" }], ...guest }];
+  config.cars = [{ ...newCar(), id: "rot", name: "Rotes Auto", drivers: ["anna"] }];
+  view._draft = structuredClone(config);
+  view._hass.states["binary_sensor.ping"] = { state: "off", attributes: { friendly_name: "Ping <1>" } };
+  view._open = new Set(["persons", "guests"]);
+  view._render = () => {};
+  view._changed = (redraw) => { view._redraw = redraw; };
+  return view;
+}
+
+test("a person shows what is used and what it says, the rest is only offered", () => {
+  const lan = (good) => [{ kind: "lan", text: "…", good }];
+  const view = rulesPanel({ seenGuest: { evidence: lan(null) } });
+  const home = signsOf(view, "anna");
+  assert.deepEqual(home.used, { app: ["Annas Handy", "meldet sich"], car: ["Rotes Auto", ""] });
+  assert.deepEqual(home.offered, ["wifi", "position", "here"]);
+  const visit = signsOf(view, "gast");
+  assert.deepEqual(visit.used, { wifi: ["Ping &lt;1&gt;", "nicht im WLAN"] });
+  assert.deepEqual(visit.offered, ["app", "position", "car", "here"]);
+  assert.deepEqual(signsOf(rulesPanel({ seenGuest: { evidence: lan(true) } }), "gast").used.wifi[1], "im WLAN");
+  assert.deepEqual(signsOf(rulesPanel({ seen: { evidence: [] } }), "anna").used.app[1], "meldet nichts");
+  const off = rulesPanel({ seen: { phones: [{ name: "Annas Handy", missing: ["Standort"] }] } });
+  assert.match(signsOf(off, "anna").html, /in der App noch aus: Standort/);
+});
+
+test("a single sensor is no phone with the app, and nothing of it gets lost", () => {
+  const view = rulesPanel({
+    person: { phones: [], wifi_entity: "sensor.wlan", location_entity: "sensor.weit", here_signs: [{ entity_id: "sensor.tuer", test: "on" }] },
+    seen: { evidence: [{ kind: "wifi", text: "euer Router", good: true }, { kind: "position", text: "40 m (auf 50 m genau)", good: true }, { kind: "here", text: "Tür", good: true }] },
+  });
+  const { used, offered } = signsOf(view, "anna");
+  assert.deepEqual(used, {
+    wifi: ["sensor.wlan", "euer Router"], position: ["sensor.weit", "40 m"], car: ["Rotes Auto", ""], here: ["sensor.tuer", "gerade erkannt"],
+  });
+  assert.deepEqual(offered, ["app"]);
+  // With the app both signs come from there. The page does not claim that they are these sensors.
+  const both = signsOf(rulesPanel({ person: { wifi_entity: "sensor.wlan", location_entity: "sensor.weit" } }), "anna").used;
+  assert.deepEqual([both.wifi[1], both.position[1]], ["meldet nichts", ""]);
+});
+
+test("a new person is asked for a sign", () => {
+  const view = rulesPanel();
+  view._draft.guests.push({ ...newPerson(), id: "neu" });
+  const { html, used, offered } = signsOf(view, "neu");
+  assert.deepEqual([used, offered], [{}, ["wifi", "app", "position", "car", "here"]]);
+  assert.match(html, /Woran soll IQHome diese Person erkennen\?/);
+});
+
+test("a sign is added with its button, and a car from the person", () => {
+  const view = rulesPanel();
+  const press = (dataset, extra = {}) => ({ dataset, ...extra, addEventListener: (_, run) => run() });
+  const bind = (what, el) => bindRules(view, { querySelector: () => null, querySelectorAll: (query) => (query === what ? [el] : []) });
+  bind("[data-show]", press({ show: "sign-gast-car" }));
+  assert.deepEqual(signsOf(view, "gast").used.car, ["noch nichts gewählt", ""]);
+  bind("[data-drives]", press({ drives: "0" }, { value: "gast", checked: true }));
+  assert.deepEqual(view._draft.cars[0].drivers, ["anna", "gast"]);
+  assert.equal(view._redraw, true);
+  bind("[data-drives]", press({ drives: "0" }, { value: "anna", checked: false }));
+  assert.deepEqual(view._draft.cars[0].drivers, ["gast"]);
+});
+
+test("what a sign says follows the house while the settings are open", () => {
+  const view = rulesPanel();
+  const el = { dataset: { live: "wifi", kind: "guests", id: "gast" }, outerHTML: "" };
+  view.shadowRoot = { querySelectorAll: () => [el] };
+  for (const [good, text] of [[true, "im WLAN"], [null, "nicht im WLAN"]]) {
+    view._state.guests[0].evidence = [{ kind: "lan", text: "", good }];
+    refreshRules(view);
+    assert.match(el.outerHTML, new RegExp(`data-live="wifi" data-kind="guests" data-id="gast"><span class="badge [a-z]*">${text}<`));
+  }
+  el.dataset = { live: "all", kind: "persons", id: "gelöscht" };
+  refreshRules(view);
+  assert.doesNotMatch(el.outerHTML, /badge/);
 });
 
 test("earlier settings can be chosen by their time", () => {

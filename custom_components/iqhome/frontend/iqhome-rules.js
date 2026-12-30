@@ -1,8 +1,10 @@
 /* IQHome · Regeln: who lives here, and which signs mean what */
 import {
-  box, chooseFrom, entityList, field, members, more, oneEntity, selectField, signList,
+  box, chooseFrom, entityList, field, members, more, oneEntity, selectField, signList, signRow,
 } from "./iqhome-form.js";
-import { clockSeconds, completeSettings, dayLabel, escapeHtml, icon, nameOf, options, parseSettings } from "./iqhome-utils.js";
+import {
+  PLACES, clockSeconds, completeSettings, dayLabel, escapeHtml, icon, nameOf, options, parseSettings,
+} from "./iqhome-utils.js";
 
 const MOTION = ["binary_sensor"];
 const number = (min, step = 1) => ({ type: "number", attrs: `min="${min}" step="${step}" inputmode="decimal"` });
@@ -37,37 +39,118 @@ function networkText(found, mac) {
   return `${escapeHtml(mac)}${device ? `, gerade ${device.home ? "im WLAN" : "nicht im WLAN"}` : ", vom Router noch nicht gemeldet"}`;
 }
 
-/** Residents and known visitors have the same signs, only the order of importance differs. */
+const seenPerson = (panel, kind, id) => panel._state[kind].find((item) => item.id === id);
+
+/** What a kind of sign says right now: [text, look of the badge]. Empty: nothing to say. */
+function liveText(seen, what, withApp) {
+  const sign = (name) => seen.evidence.find((item) => item.kind === name);
+  const nothing = ["meldet nichts", "warn"];
+  if (what === "all") {
+    const { text, badge } = PLACES[seen.place] || PLACES.unbekannt;
+    return [text, badge];
+  }
+  if (what === "app") return sign("wifi") || sign("position") ? ["meldet sich", "good"] : nothing;
+  if (what === "wifi") {
+    if (sign("lan")) return sign("lan").good ? ["im WLAN", "good"] : ["nicht im WLAN", ""];
+    // With the app the name of the WLAN comes from there and says nothing about this sign.
+    return sign("wifi") && !withApp ? [sign("wifi").text, sign("wifi").good ? "good" : ""] : nothing;
+  }
+  if (what === "position") {
+    if (withApp) return ["", ""];
+    return sign("position") ? [sign("position").text.split(" (")[0], sign("position").good ? "good" : ""] : nothing;
+  }
+  if (what === "car") return sign("car") ? ["im Auto", "info"] : ["", ""];
+  return sign("here") ? ["gerade erkannt", "good"] : ["", ""];
+}
+
+function liveHtml(panel, kind, id, what) {
+  const seen = seenPerson(panel, kind, id);
+  const withApp = Boolean(panel._state.config[kind].find((item) => item.id === id)?.phones.length);
+  const [text, look] = seen ? liveText(seen, what, withApp) : ["", ""];
+  return `<span class="live" data-live="${what}" data-kind="${kind}" data-id="${escapeHtml(id)}">${text ? `<span class="badge ${look}">${escapeHtml(text)}</span>` : ""}</span>`;
+}
+
+/** The signs of one person, one row each. `value` empty: not used, only offered as a button. */
+function signKinds(panel, kind, person, at) {
+  const { found } = panel._state;
+  const phones = seenPerson(panel, kind, person.id)?.phones || [];
+  const names = (ids) => ids.map((id) => nameOf(panel._hass, id));
+  const phoneName = (id) => found.phones.find((phone) => phone.id === id)?.name || "Handy";
+  const reports = (id) => {
+    const phone = phones.find((item) => item.name === phoneName(id));
+    if (!phone) return "";
+    return phone.missing.length ? `in der App noch aus: ${phone.missing.join(", ")}` : "liefert WLAN, Standort und Auto-Bluetooth";
+  };
+  const drives = panel._draft.cars.filter((car) => car.drivers.includes(person.id));
+  const who = escapeHtml(person.name || "diese Person");
+  const app = {
+    key: "app", icon: "mdi:home-assistant", title: "Home-Assistant-App", short: "App",
+    value: person.phones.map(phoneName).join(", "), note: person.phones.length ? reports(person.phones[0]) : "",
+    body: () => `<p class="meta">WLAN, Standort und Auto-Bluetooth holt sich IQHome selbst aus der App. Das erste Handy zählt, weitere nur, wenn es nichts meldet.</p>
+      ${chooseFrom(panel, `${at}.phones`, found.phones, person.phones.length ? "Weiteres Handy wählen" : "Handy wählen", { nothing: "Kein Handy mit der App gefunden", note: (id) => escapeHtml(reports(id)) })}`,
+  };
+  const wifi = {
+    key: "wifi", icon: "mdi:wifi", title: "WLAN", short: "WLAN",
+    value: [
+      ...person.macs.map((mac) => found.network.find((item) => item.mac === mac)?.name || mac),
+      ...names([...person.network_signs.map((sign) => sign.entity_id), person.wifi_entity, person.router_entity].filter(Boolean)),
+    ].join(", "),
+    body: () => `<h4>Gerät am Router</h4>
+      <p class="meta">IQHome erkennt das Handy an seiner Adresse (MAC). ${found.network.length ? "" : "Dafür muss der Router in Home Assistant eingebunden sein, bei einer FRITZ!Box mit „FRITZ!Box Tools“."}</p>
+      ${chooseFrom(panel, `${at}.macs`, found.network.map((item) => ({ id: item.mac, name: item.name })), "Gerät wählen", { nothing: "Der Router meldet keine Geräte", note: (mac) => networkText(found, mac) })}
+      <h4>Oder ein Sensor, zum Beispiel ein Ping</h4>
+      ${signList(panel, `${at}.network_signs`, "Sensor suchen")}
+      ${more(panel, `more-${person.id}`, "Einzelne Sensoren eines Handys", () => `<p class="meta">Nur nötig, wenn IQHome das Handy nicht kennt.</p>
+        <h5>Name des WLANs</h5>${oneEntity(panel, `${at}.wifi_entity`, ["sensor", "device_tracker", "binary_sensor"], "WLAN-Sensor suchen")}
+        <h5>Kennung des Routers (BSSID)</h5>${oneEntity(panel, `${at}.router_entity`, ["sensor"], "BSSID-Sensor suchen")}`)}`,
+  };
+  const position = {
+    key: "position", icon: "mdi:map-marker", title: "Standort", short: "Standort",
+    value: person.location_entity ? nameOf(panel._hass, person.location_entity) : "",
+    body: () => `<p class="meta">Ein Sensor mit dem Ort oder der Entfernung. Mit der App ist er nicht nötig.</p>
+      ${oneEntity(panel, `${at}.location_entity`, ["sensor", "device_tracker", "person"], "Entfernung oder Standort suchen")}`,
+  };
+  const car = {
+    key: "car", icon: "mdi:car", title: "Auto", short: "Auto", value: drives.map((item) => item.name).join(", "),
+    body: () => (panel._draft.cars.length
+      ? `<p class="meta">Damit fährt ${who} meistens. Fährt es los und das WLAN ist weg, ist ${who} weg.</p>
+        <div class="checks">${panel._draft.cars.map((item, index) => `<label class="check"><input type="checkbox" data-drives="${index}" value="${escapeHtml(person.id)}" ${drives.includes(item) ? "checked" : ""}> ${escapeHtml(item.name || "ohne Namen")}</label>`).join("")}</div>`
+      : `<p class="meta">Noch kein Auto eingetragen.</p>`)
+      + `<button class="btn btn-sm" data-goto="rules" data-open="cars">Autos bearbeiten</button>`,
+  };
+  const here = {
+    key: "here", icon: "mdi:door", title: "An der Tür", short: "Tür", value: [...new Set(names(person.here_signs.map((sign) => sign.entity_id)))].join(", "),
+    body: () => `<p class="meta">Ein Zeichen, das genau diese Person am Haus erkennt, zum Beispiel ein Bluetooth-Empfänger.</p>
+      ${signList(panel, `${at}.here_signs`, "Sensor suchen")}`,
+  };
+  return kind === "guests" ? [wifi, app, position, car, here] : [app, wifi, position, car, here];
+}
+
+/** Who, which phone, and what IQHome recognises them by. Unused signs are only small buttons. */
 function personBox(panel, kind, person, index) {
   const at = `${kind}.${index}`;
-  const { found } = panel._state;
-  const seen = panel._state[kind].find((item) => item.id === person.id);
-  const missing = Object.fromEntries((seen?.phones || []).map((phone) => [phone.name, phone.missing]));
-  const phoneNote = (id) => {
-    const off = missing[found.phones.find((phone) => phone.id === id)?.name];
-    return off ? escapeHtml(off.length ? `in der App noch aus: ${off.join(", ")}` : "alle nützlichen Sensoren gefunden") : "";
-  };
-  const app = `<h4>Handy mit der Home-Assistant-App</h4>
-    <p class="meta">IQHome sucht sich WLAN, Standort und Auto-Bluetooth selbst heraus. Das erste Handy zählt, weitere nur, wenn es nichts meldet.</p>
-    ${chooseFrom(panel, `${at}.phones`, found.phones, "Handy wählen", { nothing: "Kein Handy mit der App gefunden", note: phoneNote })}`;
-  const network = `<h4>Handy ohne App</h4>
-    <p class="meta">IQHome erkennt es an seiner Adresse (MAC) im WLAN. Die bleibt gleich, auch wenn die IP wechselt. ${found.network.length ? "" : "Dafür muss der Router in Home Assistant eingebunden sein, bei einer FRITZ!Box mit „FRITZ!Box Tools“."}</p>
-    ${chooseFrom(panel, `${at}.macs`, found.network.map((item) => ({ id: item.mac, name: item.name })), "Gerät im WLAN wählen", { nothing: "Der Router meldet noch keine Geräte", note: (mac) => networkText(found, mac) })}
-    <h4>Oder ein Sensor, der das Handy im WLAN sieht</h4><p class="meta">Zum Beispiel ein Ping.</p>
-    ${signList(panel, `${at}.network_signs`, "Sensor suchen")}`;
-  return `<div class="sub"><div class="sub-head">${field("Name", `${at}.name`, person.name)}
+  const seen = seenPerson(panel, kind, person.id);
+  const kinds = signKinds(panel, kind, person, at);
+  const keyOf = (item) => `sign-${person.id}-${item.key}`;
+  const used = kinds.filter((item) => item.value || panel._open.has(keyOf(item)));
+  const left = kinds.filter((item) => !used.includes(item));
+  return `<div class="sub person"><div class="person-head">
+      ${field("Wer", `${at}.name`, person.name)}
+      ${field("Handy", `${at}.device_name`, person.device_name || "", { attrs: `placeholder="${escapeHtml(seen?.device || "Name, freiwillig")}"` })}
       <button class="btn btn-sm btn-danger" data-remove="${at}" aria-label="${escapeHtml(person.name || "Person")} entfernen">${icon("mdi:delete-outline")}</button></div>
-    ${field("Name des Handys (freiwillig)", `${at}.device_name`, person.device_name || "", { hint: "Steht auf der Startseite neben dem Namen. Leer: IQHome nimmt den Namen aus der App oder vom Router.", attrs: `placeholder="${escapeHtml(seen?.device || "")}"` })}
-    ${seen ? `<p class="meta seen">Zurzeit: ${escapeHtml(seen.state)}${seen.why ? `, ${escapeHtml(seen.why)}` : ""}</p>` : ""}
-    ${kind === "guests" ? network + app : app}
-    ${more(panel, `more-${person.id}`, "Weitere Zeichen", () => `${kind === "guests" ? "" : network}
-      <h4>An der Tür erkannt</h4><p class="meta">Ein Zeichen, das genau diese Person am Haus erkennt, zum Beispiel ein Bluetooth-Empfänger.</p>
-      ${signList(panel, `${at}.here_signs`, "Sensor suchen")}
-      <h4>Einzelne Sensoren von Hand</h4><p class="meta">Nur nötig, wenn IQHome das Handy nicht kennt.</p>
-      <h5>WLAN</h5>${oneEntity(panel, `${at}.wifi_entity`, ["sensor", "device_tracker", "binary_sensor"], "WLAN-Sensor suchen")}
-      <h5>Kennung des Routers (BSSID)</h5>${oneEntity(panel, `${at}.router_entity`, ["sensor"], "BSSID-Sensor suchen")}
-      <h5>Standort oder Entfernung</h5>${oneEntity(panel, `${at}.location_entity`, ["sensor", "device_tracker", "person"], "Entfernung oder Standort suchen")}`)}
+    <div class="person-by"><span>${used.length ? "Erkannt an" : "Woran soll IQHome diese Person erkennen?"}</span>${liveHtml(panel, kind, person.id, "all")}</div>
+    ${used.map((item) => signRow(panel, keyOf(item), {
+    ...item, value: item.value || "noch nichts gewählt", live: item.value ? liveHtml(panel, kind, person.id, item.key) : "",
+  })).join("")}
+    ${left.length ? `<div class="sign-add">${left.map((item) => `<button class="btn btn-sm" data-show="${escapeHtml(keyOf(item))}">${icon("mdi:plus")} ${item.short}</button>`).join("")}</div>` : ""}
   </div>`;
+}
+
+/** The settings are not drawn again while somebody edits them, only what is true right now. */
+export function refreshRules(panel) {
+  panel.shadowRoot.querySelectorAll("[data-live]").forEach((el) => {
+    el.outerHTML = liveHtml(panel, el.dataset.kind, el.dataset.id, el.dataset.live);
+  });
 }
 
 function carHtml(panel, car, index) {
@@ -107,7 +190,7 @@ function sections(panel) {
     ["guests", {
       icon: "mdi:account-group", title: "Bekannter Besuch",
       meta: namesOr(d.guests, "noch niemand"),
-      body: () => `<p class="meta">Wer oft kommt, wird an seinem Handy erkannt. Dafür muss es einmal in eurem WLAN gewesen sein.</p>
+      body: () => `<p class="meta gap">Wer oft kommt, wird an seinem Handy erkannt. Dafür muss es einmal in eurem WLAN gewesen sein.</p>
         ${d.guests.map((person, i) => personBox(panel, "guests", person, i)).join("")}
         <button class="btn" data-new="guests">${icon("mdi:account-plus")} Besuch hinzufügen</button>`,
     }],
@@ -248,6 +331,17 @@ async function showVersions(panel) {
 }
 
 export function bindRules(panel, root) {
+  root.querySelectorAll("[data-show]").forEach((el) =>
+    el.addEventListener("click", () => {
+      panel._open.add(el.dataset.show);
+      panel._render();
+    }));
+  root.querySelectorAll("[data-drives]").forEach((el) =>
+    el.addEventListener("change", () => {
+      const car = panel._draft.cars[Number(el.dataset.drives)];
+      car.drivers = [...car.drivers.filter((id) => id !== el.value), ...(el.checked ? [el.value] : [])];
+      panel._changed(true);
+    }));
   root.querySelector("#backup-copy")?.addEventListener("click", async () => {
     const out = root.querySelector("#backup-out");
     out.select();
@@ -271,7 +365,13 @@ export function bindRules(panel, root) {
 }
 
 export const RULES_CSS = `
-.seen { margin: -4px 0 14px; }
+.box-body > .meta.gap { margin-bottom: 12px; }
+.person-head { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+.person-head .btn { min-height: 42px; }
+.person-by { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 16px 0 6px; font-size: 13px; font-weight: 600; color: var(--iq-muted); }
+.sign-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.sign-add .btn { color: var(--iq-muted); border-style: dashed; }
+.sign-add ha-icon { --mdc-icon-size: 16px; }
 .form-grid.gap { margin-top: 12px; }
 .seen-wifi { margin-top: 8px; }
 .box-body h5 { margin: 10px 0 4px; font-size: 13px; font-weight: 500; color: var(--iq-muted); }
