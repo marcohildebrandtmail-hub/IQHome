@@ -92,6 +92,8 @@ class PersonSignals:
     # Which router, only to learn from it.
     router_id: str = ""
     wifi_name: str = ""
+    # Name of the phone these signs come from, only to show it.
+    device: str = ""
 
 
 @dataclass
@@ -407,7 +409,12 @@ def _no_position(mem: PersonMemory, signals: PersonSignals, rules: Rules, ts: fl
     if blind and mem.net == "out" and lost is not None:
         if ts - lost >= rules.network_minutes * 60:
             return Verdict(FAR, "nicht mehr im WLAN")
-        return Verdict(None, "gerade nicht im WLAN")
+        if mem.state != PRESENT:
+            return Verdict(None, "gerade nicht im WLAN")
+        # Phones sleep. Without this somebody reads "not in the WLAN" next to "da".
+        return Verdict(
+            None, f"Handy gerade nicht im WLAN, gilt erst nach {rules.network_minutes:g} Min. als weg"
+        )
     if mem.state == GONE:
         return Verdict(None, mem.why)
     if mem.net == "out":
