@@ -14,10 +14,10 @@ const ts = NOW.getTime() / 1000;
 const name = (id) => ({ "light.a": "Decke <1>" })[id] || id;
 
 const anna = {
-  id: "anna", name: "Anna", state: "da", place: "im_haus", since: ts, why: "im WLAN", odd: "", fixed: false,
+  id: "anna", name: "Anna", device: "Klapphandy", state: "da", place: "im_haus", since: ts, why: "im WLAN", odd: "", fixed: false,
   evidence: [{ kind: "wifi", text: "euer Router", good: true }], phones: [{ name: "Annas Handy", missing: [] }], trackers: 0,
 };
-const gast = { ...anna, id: "gast", name: "Gast", state: "weg", place: "unterwegs", why: "nicht mehr im WLAN", phones: [], trackers: 1 };
+const gast = { ...anna, id: "gast", name: "Gast", device: "", state: "weg", place: "unterwegs", why: "nicht mehr im WLAN", phones: [], trackers: 1 };
 
 function state(extra = {}) {
   return {
@@ -123,6 +123,15 @@ test("a person shows the place and, when opened, every sign", () => {
   assert.match(renderStart(garden), /sign-chip good[\s\S]*euer Router[\s\S]*data-correct="anna" data-on="false"[\s\S]*Stimmt nicht, Anna ist weg/);
 });
 
+test("every person shows the phone, also visitors who are away", () => {
+  const html = renderStart(panel({ guests: [{ ...gast, device: "Tante <1>" }, { ...gast, id: "g2", name: "Opa" }] }));
+  assert.match(html, /<strong>Anna<\/strong><span class="who-device">.*?Klapphandy<\/span>/);
+  assert.match(html, /Bekannt, aber nicht da: Gast \(Tante &lt;1&gt;\) und Opa</);
+  assert.doesNotMatch(renderStart(panel({ persons: [{ ...anna, device: "" }] })), /who-device/);
+  const there = renderStart(panel({ guests: [{ ...gast, state: "da", place: "im_haus", device: "Altes" }] }));
+  assert.match(there, /class="known"[\s\S]*<strong>Gast<\/strong><span class="who-device">.*?Altes/);
+});
+
 test("guests: only the switch reacts, and it asks when everybody is away", () => {
   const day = renderStart(panel());
   assert.match(day, /<button class="switch" role="switch" aria-checked="false"[^>]*data-guest="on"/);
@@ -138,7 +147,7 @@ test("guests: only the switch reacts, and it asks when everybody is away", () =>
 });
 
 test("names are escaped", () => {
-  const html = renderStart(panel({ persons: [{ ...anna, name: "<b>", why: "<i>", odd: "<i>" }], guests: [{ ...gast, name: "<b>" }] }));
+  const html = renderStart(panel({ persons: [{ ...anna, name: "<b>", device: "<b>", why: "<i>", odd: "<i>" }], guests: [{ ...gast, name: "<b>" }] }));
   assert.doesNotMatch(html, /<b>|<i>/);
   assert.match(stepsHtml({ steps: [{ group: "Licht", text: "Aus", entities: ["light.a"], missing: ["light.b"] }] }, name), /Decke &lt;1&gt;[\s\S]*nicht erreichbar: light\.b/);
   assert.equal(stepsHtml({}, name), "");
@@ -244,6 +253,7 @@ test("every box of the rules can be drawn", () => {
   assert.doesNotMatch(html, /undefined|NaN|\[object/);
   assert.match(html, /Annas Handy<small>alle nützlichen Sensoren gefunden/);
   assert.match(html, /aa:bb:cc:00:11:22, vom Router noch nicht gemeldet/);
+  assert.match(html, /data-path="persons\.0\.device_name" value="" placeholder="Klapphandy"/);
   assert.match(html, /data-member="cars\.0\.drivers" value="anna" checked/);
   assert.match(html, /Euer WLAN<\/strong><span class="meta">Heim</);
   assert.match(html, /bisher 1 Kennung\./);

@@ -280,7 +280,7 @@ export function parseSettings(text) {
 
 export function newPerson() {
   return {
-    id: newId(), name: "", phones: [], macs: [], network_signs: [], here_signs: [], old_signs: [],
+    id: newId(), name: "", device_name: "", phones: [], macs: [], network_signs: [], here_signs: [], old_signs: [],
     wifi_entity: "", router_entity: "", location_entity: "",
   };
 }

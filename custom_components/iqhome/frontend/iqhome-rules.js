@@ -57,6 +57,7 @@ function personBox(panel, kind, person, index) {
     ${signList(panel, `${at}.network_signs`, "Sensor suchen")}`;
   return `<div class="sub"><div class="sub-head">${field("Name", `${at}.name`, person.name)}
       <button class="btn btn-sm btn-danger" data-remove="${at}" aria-label="${escapeHtml(person.name || "Person")} entfernen">${icon("mdi:delete-outline")}</button></div>
+    ${field("Name des Handys (freiwillig)", `${at}.device_name`, person.device_name || "", { hint: "Steht auf der Startseite neben dem Namen. Leer: IQHome nimmt den Namen aus der App oder vom Router.", attrs: `placeholder="${escapeHtml(seen?.device || "")}"` })}
     ${seen ? `<p class="meta seen">Zurzeit: ${escapeHtml(seen.state)}${seen.why ? `, ${escapeHtml(seen.why)}` : ""}</p>` : ""}
     ${kind === "guests" ? network + app : app}
     ${more(panel, `more-${person.id}`, "Weitere Zeichen", () => `${kind === "guests" ? "" : network}

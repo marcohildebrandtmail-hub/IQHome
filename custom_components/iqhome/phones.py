@@ -36,7 +36,8 @@ def _phone(hass: HomeAssistant, device_id: str) -> Phone | None:
     device = dr.async_get(hass).async_get(device_id)
     if device is None:
         return None
-    phone = Phone(name=device.name_by_user or device.name or "Handy")
+    name = device.name_by_user or device.name or "Handy"
+    phone = Phone(name=name, device=name)
     off: set[str] = set()
     entries = er.async_entries_for_device(
         er.async_get(hass), device_id, include_disabled_entities=True
@@ -64,9 +65,23 @@ def _phone(hass: HomeAssistant, device_id: str) -> Phone | None:
     return phone
 
 
-def _by_hand(person: Person) -> Phone | None:
+def _device_name(hass: HomeAssistant, person: Person) -> str:
+    """The phone behind single sensors. A sensor for the distance belongs to no phone."""
+    for entity_id in (person.wifi_entity, person.router_entity, person.location_entity):
+        entry = er.async_get(hass).async_get(entity_id) if entity_id else None
+        if entry is None or entry.device_id is None:
+            continue
+        if entity_id == person.location_entity and entry.domain != "device_tracker":
+            continue
+        if device := dr.async_get(hass).async_get(entry.device_id):
+            return device.name_by_user or device.name or ""
+    return ""
+
+
+def _by_hand(hass: HomeAssistant, person: Person) -> Phone | None:
     phone = Phone(
         name="von Hand gewählt",
+        device=_device_name(hass, person),
         wifi=person.wifi_entity,
         router=person.router_entity,
         location=person.location_entity,
@@ -85,11 +100,11 @@ def _is_position(hass: HomeAssistant, entity_id: str) -> bool:
 @callback
 def find_sources(hass: HomeAssistant, config: Configuration) -> dict[str, Sources]:
     entities = er.async_get(hass)
-    trackers = {item["mac"]: item["entity_id"] for item in network_devices(hass)}
+    network = {item["mac"]: item for item in network_devices(hass)}
     out = {}
     for person in config.everybody():
         devices = list(person.phones)
-        by_hand = _by_hand(person)
+        by_hand = _by_hand(hass, person)
         # Settings from 0.1 only name single sensors: their phone knows more.
         for entity_id in (person.wifi_entity, person.router_entity, person.location_entity):
             entry = entities.async_get(entity_id) if entity_id and not devices else None
@@ -101,8 +116,11 @@ def find_sources(hass: HomeAssistant, config: Configuration) -> dict[str, Source
                 by_hand.location = by_hand.location or by_hand.wifi
                 by_hand.wifi = ""
             phones.append(by_hand)
+        seen = [network[mac] for mac in person.macs if mac in network]
         out[person.id] = Sources(
-            phones=phones, trackers=[trackers[mac] for mac in person.macs if mac in trackers]
+            phones=phones,
+            trackers=[item["entity_id"] for item in seen],
+            names={item["entity_id"]: str(item["name"]) for item in seen},
         )
     return out
 

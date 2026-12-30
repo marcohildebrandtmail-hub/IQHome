@@ -155,6 +155,8 @@ class Person:
 
     id: str
     name: str
+    # What the start page calls the phone. Empty: the name from the app or the router.
+    device_name: str = ""
     # Phones with the Home Assistant app (device ids). IQHome finds their sensors itself.
     # The first one counts, the others only when it reports nothing.
     phones: list[str] = field(default_factory=list)
@@ -176,6 +178,7 @@ class Person:
         return cls(
             id=_text(data.get("id")) or new_id(),
             name=_text(data.get("name")) or "Person",
+            device_name=_text(data.get("device_name")),
             phones=_texts(data.get("phones")),
             macs=_macs(data.get("macs")),
             network_signs=_signs(data.get("network_signs")),

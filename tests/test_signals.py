@@ -236,6 +236,38 @@ def test_phone_without_the_app():
     assert read("home", "on", now=9999).here == "binary_sensor.ping"
 
 
+def test_which_phone_the_signs_come_from():
+    """The name on the page belongs to the phone that counts right now."""
+    person = Person("anna", "Anna")
+    phones = [
+        Phone(name="Neu", device="Neu", wifi="sensor.neu"),
+        Phone(name="Alt", device="Alt", wifi="sensor.alt"),
+        Phone(name="von Hand gewählt", wifi="sensor.hand"),
+    ]
+    sources = Sources(
+        phones, ["device_tracker.eins", "device_tracker.zwei"],
+        {"device_tracker.eins": "eins", "device_tracker.zwei": "zwei"},
+    )
+    states = {"sensor.neu": state("Heimnetz"), "sensor.alt": state("Heimnetz")}
+
+    def device() -> str:
+        return read_person(person, sources, NOTHING, states.get, HOME, KNOWN, 0).device
+
+    assert device() == "Neu"
+    states["sensor.neu"] = state("unavailable")
+    assert device() == "Alt"
+    states["sensor.alt"] = state("unavailable")
+    assert device() == "Neu"  # nothing speaks, the first one is still the one to look for
+    sources.phones = phones[2:]
+    assert device() == "eins"  # nobody knows what the single sensors belong to
+    states["device_tracker.zwei"] = state("home")
+    assert device() == "zwei"
+    person.device_name = "Klapphandy"
+    assert device() == "Klapphandy"
+    person, sources = Person("x", "X"), Sources()
+    assert device() == ""
+
+
 def test_robots_make_motion_useless():
     config = Configuration.from_dict(
         {"house": {"motion": ["binary_sensor.flur"], "robots": ["vacuum.unten"]}}

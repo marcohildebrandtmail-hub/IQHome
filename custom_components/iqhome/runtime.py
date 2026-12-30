@@ -543,7 +543,9 @@ class IQHomeRuntime:
         people = [(p.state, p.place, p.why, p.odd, p.fixed) for p in memory.persons.values()]
         guest = (memory.guest, memory.guest_manual, memory.guest_until)
         questions = self.engine.wifi_questions()
-        return last, people, guest, questions, dict(self.old_states), len(self.comparison.records)
+        devices = [self._device(person) for person in self.config.everybody()]
+        old, records = dict(self.old_states), len(self.comparison.records)
+        return last, people, devices, guest, questions, old, records
 
     def _publish_changes(self) -> None:
         """Motion sensors change all the time, but the page only needs what it shows."""
@@ -557,12 +559,16 @@ class IQHomeRuntime:
             for person in self.config.everybody()
         }
 
+    def _device(self, person: Person) -> str:
+        return self.signals.persons.get(person.id, PersonSignals()).device
+
     def _person(self, person: Person, signs: list[dict[str, object]]) -> dict[str, Any]:
         mem = self.engine.memory.persons[person.id]
         sources = self.sources.get(person.id, Sources())
         return {
             "id": person.id,
             "name": person.name,
+            "device": self._device(person),
             "state": mem.state,
             "since": mem.since,
             "place": mem.place,

@@ -470,6 +470,8 @@ def test_visitor_is_recognised_by_the_router(smart):
     smart.change("gast", lan=False)
     smart.run(9)
     assert smart.engine.memory.guest  # phones sleep
+    why = smart.engine.memory.persons["gast"].why
+    assert why == "Handy gerade nicht im WLAN, gilt erst nach 10 Min. als weg"
     smart.run(1)
     assert smart.texts("guest") == ["Besuch ist da", "Besuch ist weg"]
 

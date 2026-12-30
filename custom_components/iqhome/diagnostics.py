@@ -10,8 +10,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import VERSION
-from .models import is_entity
+from .models import Person, is_entity
 from .runtime import IQHomeRuntime
+from .signals import Sources
 
 MAX_ENTRIES = 300
 # Never needed to find a mistake: who pressed, which automation, how things are called.
@@ -48,6 +49,8 @@ class Mask:
         # People are also found in „Annas Auto“, everything else only as a whole word.
         people = self._pattern(self._known, "")
         zones = (zone for zone in hass.states.async_all("zone") if zone.entity_id != "zone.home")
+        # What the phones are called. Somebody may simply call one „Handy“, so no parts of words.
+        self._name("Handy", (self._phone_names(runtime, item) for item in config.everybody()))
         self._name("Zone", ((zone.name,) for zone in zones))
         entities = config.signal_entities().union(*(group.entities for group in config.groups))
         self._name("Entität", ((runtime.name_of(eid),) for eid in sorted(entities)))
@@ -58,6 +61,13 @@ class Mask:
             for name in names:
                 if len(name) > 1:
                     self._known.setdefault(name.casefold(), f"{kind} {number}")
+
+    @staticmethod
+    def _phone_names(runtime: IQHomeRuntime, person: Person) -> tuple[str, ...]:
+        """All names of the phones of one person, also the ones that are not used right now."""
+        sources = runtime.sources.get(person.id, Sources())
+        phones = (phone.device for phone in sources.phones)
+        return (person.device_name, *phones, *sources.names.values())
 
     def _former_names(self, entries: Iterable[dict[str, Any]]) -> None:
         for entry in entries:

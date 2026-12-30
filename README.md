@@ -32,6 +32,8 @@ Ein einzelnes Zeichen reicht nie. IQHome wägt für jede Person alles ab, was es
 | WLAN mit eurem Namen, aber laut Ortung weit entfernt | ein Hotspot, zählt nicht |
 | Wieder in der Nähe | gleich da. **Da** erst mit WLAN, Tür, Kamera oder wenn die Person bleibt |
 
+Neben jeder Person steht das Handy, an dem IQHome sie gerade erkennt. Der Name kommt aus der App oder vom Router. Weiß Home Assistant ihn nicht, zum Beispiel bei einem Ping, trägst du ihn unter **Regeln** bei „Name des Handys“ ein.
+
 Bei jeder Person zeigt die Startseite auf Antippen, welche Zeichen gerade dafür und dagegen sprechen. Stimmt es nicht, genügt ein Knopf. Er gilt, bis die Zeichen etwas Neues sagen. Ein Sensor, der kurz ausfällt und dann dasselbe meldet wie vorher, zählt nicht als neu.
 
 - **Handy mit der Home-Assistant-App:** Du wählst nur das Handy, IQHome sucht sich die Sensoren selbst. Fehlt ein nützlicher, sagt die Startseite, welchen du in der App einschalten kannst.
