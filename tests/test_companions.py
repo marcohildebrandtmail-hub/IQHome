@@ -9,7 +9,12 @@ from homeassistant.components import frontend
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.iqhome.companions import REPOSITORY, _iqlight_live, companion_info
+from custom_components.iqhome.companions import (
+    REPOSITORY,
+    _iqalarm_live,
+    _iqlight_live,
+    companion_info,
+)
 
 from .test_runtime import MockConfigEntry
 
@@ -72,6 +77,13 @@ def test_display_lights_without_groups_and_with_duplicates():
     })
     assert [r["id"] for r in live["lit_rooms"]] == ["a", "b"]
     assert live["lights_on"] == 3
+
+
+@pytest.mark.parametrize(("active", "shown"), [(False, 0), (None, 0), (True, 9)])
+def test_window_hints_match_the_alarm_dashboard(active, shown):
+    snap = {"status": {"active": active}, "information": [{"window_id": n} for n in range(9)]}
+    assert _iqalarm_live(snap)["warnings"] == shown
+    assert len(snap["information"]) == 9
 
 
 def test_missing_alarm_status_is_not_disarmed(hass):

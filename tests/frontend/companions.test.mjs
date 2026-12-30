@@ -51,6 +51,24 @@ test("the alarm shows the live phase instead of a stale disarmed state", () => {
   assert.match(renderStart({ _offline: true }), /Verbindung unterbrochen/);
 });
 
+test("handle information is shown only while IQAlarm is active", () => {
+  for (const armed of [false, null, true]) {
+    const html = companionHtml(alarm({ ...active, active: armed, warnings: 9 }));
+    assert.equal(html.includes("9 Fensterhinweise"), armed === true);
+    assert.doesNotMatch(html, /Manuelle Steuerung/);
+  }
+});
+
+test("the IQLight master switch shows its state and sends the opposite action", () => {
+  for (const enabled of [true, false]) {
+    const html = companionHtml({ domain: "iqlight", name: "IQLight", live: { enabled } });
+    assert.ok(html.includes(`aria-checked="${enabled}"`));
+    assert.ok(html.includes(`data-iqlight-enabled="${!enabled}"`));
+    assert.ok(html.includes(`Hauptschalter ${enabled ? "an" : "aus"}`));
+    assert.doesNotMatch(html, /Manuelle Steuerung/);
+  }
+});
+
 test("drawing, updates, timer ticks and cancelling a PIN never send commands", () => {
   const { sent, events, panel, root } = cockpit();
   companionHtml(panel._state.companions[0], panel);

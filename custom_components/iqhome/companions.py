@@ -167,6 +167,8 @@ def _iqlight_live(snap: dict[str, Any]) -> dict[str, Any]:
 
 
 def _iqalarm_live(snap: dict[str, Any]) -> dict[str, Any]:
+    # Match the IQAlarm dashboard. Inactive systems still report unlocked handles.
+    information_count = len(snap.get("information") or [])
     raw_status = snap.get("status")
     status: dict[str, Any] = raw_status if isinstance(raw_status, dict) else {}
     raw_config = snap.get("config")
@@ -200,7 +202,7 @@ def _iqalarm_live(snap: dict[str, Any]) -> dict[str, Any]:
         "pin_required": bool(snap.get("pin_required")),
         "arming_until": _finite(status.get("arming_until")),
         "pending_until": _finite(status.get("pending_until")),
-        "warnings": len(snap.get("information") or []),
+        "warnings": information_count if status.get("active") is True else 0,
         "profiles": profiles,
     }
 

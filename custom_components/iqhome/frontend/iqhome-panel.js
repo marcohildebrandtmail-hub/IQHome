@@ -1,4 +1,5 @@
 /* IQHome · sidebar page, plain ES modules, no build step */
+import { NAV_CSS, renderAppSwitch } from "./iqhome-navigation.js";
 import { DESIGN_CSS, LOGO } from "./iqhome-design.js";
 import { DEVICES_CSS, bindDevices, renderDevices } from "./iqhome-devices.js";
 import { bindForm } from "./iqhome-form.js";
@@ -43,8 +44,10 @@ class IQHomePanel extends HTMLElement {
 
   set hass(hass) {
     const first = !this._hass && hass;
+    const panelsChanged = this._hass?.panels !== hass?.panels;
     this._hass = hass;
     if (first && this.isConnected) this._connect();
+    else if (this.isConnected && panelsChanged && !this._state) this._renderAppSwitch();
   }
 
   get hass() {
@@ -101,6 +104,7 @@ class IQHomePanel extends HTMLElement {
     this._offline = false;
     if (before?.revision !== state.revision) this._versions = null;
     if (!this._dirty) this._reset();
+    if (before && changes.companions) this._renderAppSwitch();
     if (!before) {
       this._render();
     } else if (TABS[this._tab].form) {
@@ -185,41 +189,31 @@ class IQHomePanel extends HTMLElement {
   }
 
   _renderAppSwitch() {
-    const box = this.shadowRoot?.getElementById("iq-app-switch");
-    if (!box) return;
-    const companions = (this._state?.companions || []).filter((c) => c.installed && c.path);
-    const sig = companions.map((c) => `${c.domain}:${c.path}`).join("|");
-    if (box.dataset.sig === sig) return;
-    box.dataset.sig = sig;
-    if (!companions.length) {
-      box.innerHTML = "";
-      return;
-    }
-    const shorts = { iqlight: "Licht", iqalarm: "Alarm" };
-    const apps = [
-      { id: "iqhome", long: "IQHome", short: "Home", icon: "mdi:home-heart", active: true },
-      ...companions.map((c) => ({
-        id: c.domain, long: c.name, short: shorts[c.domain] || c.name, icon: c.icon, path: c.path,
-      })),
-    ];
-    box.innerHTML = apps.map((app) => (app.active
-      ? `<span class="iq-app-pill active" aria-current="page">${icon(app.icon)}<span class="app-long">${escapeHtml(app.long)}</span><span class="app-short">${escapeHtml(app.short)}</span></span>`
-      : `<button type="button" class="iq-app-pill" data-app-path="${escapeHtml(app.path)}" title="Zu ${escapeHtml(app.long)} wechseln">${icon(app.icon)}<span class="app-long">${escapeHtml(app.long)}</span><span class="app-short">${escapeHtml(app.short)}</span></button>`)).join("");
-    box.querySelectorAll("[data-app-path]").forEach((btn) =>
-      btn.addEventListener("click", () => this._navigate(btn.dataset.appPath)));
+    const companions = this._state?.companions;
+    const paths = companions && Object.fromEntries(
+      companions.filter((c) => c.installed && c.path).map((c) => [c.domain, c.path])
+    );
+    renderAppSwitch(
+      this.shadowRoot.getElementById("iq-app-switch"), "iqhome",
+      companions ? null : this._hass?.panels, paths, (path) => this._navigate(path)
+    );
   }
 
   /** The bar at the top is drawn once, so its buttons always react. */
   _frame() {
     if (this.shadowRoot.getElementById("iq-nav")) return;
-    this.shadowRoot.innerHTML = `<style>${DESIGN_CSS}${START_CSS}${DEVICES_CSS}${RULES_CSS}${HISTORY_CSS}</style>
+    this.shadowRoot.innerHTML = `<style>${DESIGN_CSS}${START_CSS}${DEVICES_CSS}${RULES_CSS}${HISTORY_CSS}${NAV_CSS}</style>
       <div id="iq-nav"><header class="ha-nav">
-        <button class="ha-nav-btn" id="btn-ha-menu" title="Seitenmenü öffnen" aria-label="Seitenmenü öffnen">
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"></path></svg></button>
-        <div class="ha-nav-brand" title="IQHome ${FRONTEND_VERSION}">${LOGO}<span class="ha-nav-title">IQHome</span></div>
+        <div class="ha-nav-start">
+          <button class="ha-nav-btn" id="btn-ha-menu" title="Seitenmenü öffnen" aria-label="Seitenmenü öffnen">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"></path></svg></button>
+          ${LOGO}<span class="ha-nav-title" title="IQHome ${FRONTEND_VERSION}">IQHome</span>
+        </div>
         <div id="iq-app-switch" class="iq-app-switch" role="navigation" aria-label="IQ-Apps"></div>
-        <button class="ha-nav-btn" id="btn-ha-home" title="Zur Startseite" aria-label="Zur Startseite von Home Assistant">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"></path><path d="M5 9.5V20h14V9.5"></path></svg></button>
+        <div class="ha-nav-end">
+          <button class="ha-nav-btn" id="btn-ha-home" title="Zur Startseite" aria-label="Zur Startseite von Home Assistant">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"></path><path d="M5 9.5V20h14V9.5"></path></svg></button>
+        </div>
       </header></div>
       <div class="wrap"><nav class="tabs" aria-label="IQHome">${Object.entries(TABS).map(([key, tab]) =>
         `<button class="tab" data-tab="${key}">${icon(tab.icon)}<span>${tab.name}</span></button>`).join("")}</nav>

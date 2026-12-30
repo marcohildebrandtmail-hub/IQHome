@@ -185,8 +185,9 @@ function iqlightCockpitHtml(item, nowSec) {
   ];
   return `<div class="comp-live">
     <div class="comp-bar">
-      <button type="button" class="btn btn-sm ${enabled ? "btn-primary" : ""}" data-iqlight-enabled="${!enabled}">
-        ${icon(enabled ? "mdi:power" : "mdi:pause-circle-outline")} ${enabled ? "Automatik an" : "Pausiert"}
+      <button type="button" class="btn btn-sm ${enabled ? "btn-primary" : ""}" data-iqlight-enabled="${!enabled}"
+        role="switch" aria-checked="${enabled}" aria-label="IQLight-Hauptschalter" title="Hauptschalter ${enabled ? "ausschalten" : "einschalten"}">
+        ${icon(enabled ? "mdi:power" : "mdi:pause-circle-outline")} Hauptschalter ${enabled ? "an" : "aus"}
       </button>
       ${live.lights_on > 0 ? `<button type="button" class="btn btn-sm" data-iqlight-all="false">${icon("mdi:lightbulb-off-outline")} Alle aus (${Number(live.lights_on)})</button>` : ""}
     </div>
@@ -223,7 +224,7 @@ function iqalarmCockpitHtml(item, panel, nowSec) {
   const locked = !alarmContext(live) || Boolean(pendingPin);
   const changing = live.alarm || Number.isFinite(live.pending_until) || Number.isFinite(live.arming_until);
   return `<div class="comp-live">
-    <p class="meta comp-status" role="status">${alarmStatus(live, nowSec)}${live.warnings > 0 ? ` · <span class="conflict">${Number(live.warnings)} ${live.warnings === 1 ? "Fensterhinweis" : "Fensterhinweise"}</span>` : ""}</p>
+    <p class="meta comp-status" role="status">${alarmStatus(live, nowSec)}${live.active === true && live.warnings > 0 ? ` · <span class="conflict">${Number(live.warnings)} ${live.warnings === 1 ? "Fensterhinweis" : "Fensterhinweise"}</span>` : ""}</p>
     <div class="comp-modes">
       <button type="button" class="comp-mode ${live.active === false && !changing ? "active" : ""}" data-iqalarm-disarm="true" aria-pressed="${live.active === false && !changing}" ${locked || !live.active ? "disabled" : ""}>
         ${icon("mdi:shield-off-outline")}<span>Aus</span></button>
@@ -270,7 +271,7 @@ export function companionHtml(item, panel = null, nowSec = Date.now() / 1000) {
   const busy = panel?._pendingCompanions?.has(item.domain);
   return `<section class="section companion-card">
     <div class="comp-head">${body}${openBtn}</div>
-    <p class="meta">Manuelle Steuerung · Diese Tasten schalten ${escapeHtml(item.name)} direkt.</p>
+    <p class="meta">Diese Tasten schalten ${escapeHtml(item.name)} direkt.</p>
     <fieldset class="comp-controls" aria-label="${escapeHtml(item.name)} bedienen" ${busy ? "disabled" : ""}>${cockpit}</fieldset>
     ${busy ? '<p class="meta" role="status">Befehl wird übermittelt …</p>' : ""}
   </section>`;

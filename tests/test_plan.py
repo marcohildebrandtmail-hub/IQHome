@@ -130,6 +130,23 @@ def test_coming_home():
     )
 
 
+def test_lock_only_group_stays_locked_when_window_handles_are_released():
+    actions = dict.fromkeys(("nacht", "abwesend", "urlaub"), "close")
+    cfg = Configuration.from_dict({
+        "groups": [
+            {"id": "door", "actions": actions, "returns": "none", "entities": ["lock.door"]},
+            {"id": "handles", "actions": actions, "returns": "arrival", "entities": ["lock.grip"]},
+        ]
+    })
+    for state in actions:
+        leave = plan.leave_plan(cfg, "zu_hause", state, lambda _: "unlocked")
+        assert told(leave)["door"][1] == ["lock.door"]
+        back = plan.return_plan(cfg, state, {"lock.door"}, lambda _: "locked")
+        assert told(back) == {"handles": ("Freigeben", ["lock.grip"])}
+        assert "door" not in plan.return_actions(cfg, state)
+        assert not plan.return_plan(cfg, state, set(), lambda _: "locked", approach=True)
+
+
 def test_way_back_from_vacation():
     states = {**DAY, "switch.wasser": "off", "switch.kaffee": "off"}
     steps = told(plan.return_plan(CONFIG, "urlaub", set(), states.get, approach=True))
