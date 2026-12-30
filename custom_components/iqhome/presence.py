@@ -413,7 +413,8 @@ def _no_position(mem: PersonMemory, signals: PersonSignals, rules: Rules, ts: fl
             return Verdict(None, "gerade nicht im WLAN")
         # Phones sleep. Without this somebody reads "not in the WLAN" next to "da".
         return Verdict(
-            None, f"Handy gerade nicht im WLAN, gilt erst nach {rules.network_minutes:g} Min. als weg"
+            None,
+            f"Handy gerade nicht im WLAN, gilt erst nach {rules.network_minutes:g} Min. als weg",
         )
     if mem.state == GONE:
         return Verdict(None, mem.why)

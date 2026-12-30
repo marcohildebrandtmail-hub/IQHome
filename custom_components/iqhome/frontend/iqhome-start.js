@@ -83,7 +83,8 @@ export function personHtml(panel, person) {
   const there = person.state === "da";
   return `<div class="who-box"><button class="who" data-who="${escapeHtml(key)}" aria-expanded="${Boolean(open)}">
       <span class="avatar ${escapeHtml(person.state)}">${escapeHtml(person.name.slice(0, 1).toUpperCase())}</span>
-      <span class="who-text"><strong>${escapeHtml(person.name)}</strong>
+      <span class="who-text"><span class="who-name"><strong>${escapeHtml(person.name)}</strong>${person.device
+    ? `<span class="who-device">${icon("mdi:cellphone")}${escapeHtml(person.device)}</span>` : ""}</span>
         <span class="meta">${escapeHtml(person.why || "noch keine Zeichen")}</span>
         ${person.odd ? `<span class="meta conflict">${icon("mdi:alert-outline")} ${escapeHtml(person.odd)}</span>` : ""}
         ${person.since ? `<span class="meta">${escapeHtml(sinceText(person.since))}</span>` : ""}</span>
@@ -120,7 +121,8 @@ function guestHtml(panel) {
   const { guest } = st;
   const away = ["abwesend", "urlaub"].includes(st.house.state);
   const known = st.guests.filter((person) => person.state === "da");
-  const others = st.guests.filter((person) => person.state !== "da").map((person) => person.name);
+  const others = st.guests.filter((person) => person.state !== "da")
+    .map((person) => (person.device ? `${person.name} (${person.device})` : person.name));
   const ask = panel._askGuest && !guest.manual;
   return `<div class="switch-row"><div>${icon("mdi:account-group")} <strong>Besuch von Hand</strong>
         <div class="meta indent">${escapeHtml(guestText(st))}</div></div>
@@ -492,6 +494,9 @@ export const START_CSS = `
 .section > h2 + .who, .section > h2 + .who-box .who { border-top: none; }
 .who-text { flex: 1; min-width: 0; }
 .who-text strong, .who-text .meta { display: block; }
+.who-name { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 8px; }
+.who-device { display: inline-flex; align-items: center; gap: 3px; font-size: 13px; color: var(--iq-muted); overflow-wrap: anywhere; }
+.who-device ha-icon { --mdc-icon-size: 15px; }
 .who-more { padding: 0 0 14px 54px; }
 .signs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .sign-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 99px; background: var(--iq-soft); font-size: 12.5px; }

@@ -36,6 +36,8 @@ class Phone:
     """The sensors of one phone, found by the runtime or chosen by hand."""
 
     name: str = ""
+    # What the owner calls it. Empty when nobody knows, for example for single sensors.
+    device: str = ""
     wifi: str = ""
     router: str = ""
     location: str = ""
@@ -57,6 +59,8 @@ class Sources:
     phones: list[Phone] = field(default_factory=list)
     # Trackers of the router for the addresses of this person.
     trackers: list[str] = field(default_factory=list)
+    # How the router calls them.
+    names: dict[str, str] = field(default_factory=dict)
 
     def entities(self) -> set[str]:
         return set(self.trackers).union(*(phone.entities() for phone in self.phones))
@@ -256,6 +260,14 @@ def _says_something(signals: PersonSignals) -> bool:
     )
 
 
+def _name_at_router(sources: Sources, get: GetState) -> str:
+    """The phone that is connected, otherwise the first one."""
+    here = [
+        eid for eid in sources.trackers if _readable(state := get(eid)) and state.state == "home"
+    ]
+    return next((sources.names.get(eid, "") for eid in here + sources.trackers), "")
+
+
 def read_person(
     person: Person,
     sources: Sources,
@@ -270,6 +282,7 @@ def read_person(
     signals = None
     for phone in sources.phones:
         read = _read_phone(phone, config, get, home, network, zones)
+        read.device = phone.device
         if signals is None:
             signals = read
         if _says_something(read):
@@ -286,6 +299,7 @@ def read_person(
     ]
     if seen:
         signals.lan = any(seen) or bool(signals.lan)
+    signals.device = person.device_name or signals.device or _name_at_router(sources, get)
     for sign in person.here_signs:
         if check_sign(sign, state := get(sign.entity_id)) and (
             sign.test in ("on", "off")

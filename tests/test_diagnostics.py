@@ -16,12 +16,16 @@ from .test_runtime import async_fire_time_changed, clock, entry, world  # noqa: 
 SECRETS = {
     "persons": [
         {
-            "id": "zora", "name": "Zora", "phones": ["geraet77"], "macs": ["aa:bb:cc:00:11:22"],
+            "id": "zora", "name": "Zora", "device_name": "Klappding 9", "phones": ["geraet77"], 
+            "macs": ["aa:bb:cc:00:11:22"],
             "wifi_entity": "sensor.zoras_wlan", "location_entity": "sensor.zoras_weg",
             "here_signs": [{"entity_id": "sensor.tor", "test": "contains", "value": "Zora"}],
             "old_signs": [{"entity_id": "input_boolean.zora_da"}],
         },
-        {"id": "x2", "name": "Quentin Maria", "wifi_entity": "sensor.quentin_wlan"},
+        {
+            "id": "x2", "name": "Quentin Maria", "macs": ["aa:bb:cc:00:11:33"],
+            "wifi_entity": "sensor.quentin_wlan",
+        },
     ],
     "guests": [{"id": "x3", "name": "Oma Trude"}],
     "children": [{"id": "x4", "name": "Wilma", "signs": [{"entity_id": "switch.wilmas_licht"}]}],
@@ -39,7 +43,7 @@ SECRETS = {
 }
 NOT_IN_THERE = (
     "zora", "quentin", "trude", "wilma", "flitzer", "my-car", "kunterbunt", "aa:bb:cc", "de:ad",
-    "geraet77", "nebenan", "schwimmbad", "hintertür", "vorname",
+    "geraet77", "klappding", "faltding", "nebenan", "schwimmbad", "hintertür", "vorname",
     "anna", "ben ",  # from the settings before, still in the journal
 )
 
@@ -53,6 +57,8 @@ async def test_the_file_helps_but_names_nobody(world, entry, clock, freezer):  #
     set_state("sensor.zoras_wlan", "Villa Kunterbunt")
     set_state("sensor.zoras_weg", "0", {"unit_of_measurement": "km"})
     set_state("sensor.quentin_wlan", "Villa Kunterbunt")
+    router = {"mac": "aa:bb:cc:00:11:33", "host_name": "Faltding"}
+    set_state("device_tracker.nr12", "home", router)
     await runtime.save_config(Configuration.from_dict(SECRETS).to_dict())
     memory = runtime.engine.memory
     memory.wifi_seen["Nebenan"] = 600.0
@@ -75,6 +81,7 @@ async def test_the_file_helps_but_names_nobody(world, entry, clock, freezer):  #
 
     data = json.loads(text)
     assert [person["name"] for person in data["persons"]] == ["Person 1", "Person 2"]
+    assert [person["device"] for person in data["persons"]] == ["Handy 1", "Handy 2"]
     assert data["persons"][0]["state"] == "weg"
     assert data["persons"][0]["why"] == "14 km entfernt"
     assert set(data["memory"]["persons"]) == {"Person 1", "Person 2", "Besuch 1"}

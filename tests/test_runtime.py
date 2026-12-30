@@ -980,11 +980,50 @@ async def test_settings_of_the_first_version_find_the_phone(clock, world, entry,
     )
     persons = [{"id": "anna", "name": "Anna", "wifi_entity": "device_tracker.handy_geheim"}]
     await entry.runtime_data.save_config({**SETTINGS, "persons": persons})
+    assert entry.runtime_data.snapshot()["persons"][0]["device"] == "Annas Handy"
     (first, second) = entry.runtime_data.sources["anna"].phones
+    assert (first.device, second.device) == ("Annas Handy", "Annas Handy")
     assert (first.wifi, first.location) == (
         "sensor.handy_wifi_connection", "device_tracker.handy_geheim"
     )
     assert (second.wifi, second.location) == ("", "device_tracker.handy_geheim")
+
+
+async def test_a_distance_does_not_name_a_phone(world, entry, phone):
+    """Only what belongs to a phone tells its name, a typed name always wins."""
+    er.async_get(world).async_get_or_create(
+        "sensor", "proximity", "weg", device_id=phone.id, suggested_object_id="weg"
+    )
+    person = {"id": "anna", "name": "Anna", "location_entity": "sensor.weg"}
+    runtime = entry.runtime_data
+    await runtime.save_config({**SETTINGS, "persons": [person]})
+    assert runtime.snapshot()["persons"][0]["device"] == ""
+    await runtime.save_config({**SETTINGS, "persons": [{**person, "device_name": " Klappe "}]})
+    assert runtime.snapshot()["persons"][0]["device"] == "Klappe"
+
+
+async def test_the_page_hears_of_another_phone(clock, world, entry):
+    """Nothing else changes: the visitor is still there, seen by the router."""
+    macs = {"eins": "aa:bb:cc:00:11:01", "zwei": "aa:bb:cc:00:11:02"}
+
+    def seen(name: str, home: bool) -> None:
+        world.states.async_set(
+            f"device_tracker.{name}", "home" if home else "not_home",
+            {"mac": macs[name], "host_name": name},
+        )
+
+    seen("eins", True)
+    seen("zwei", True)
+    guests = [{"id": "gast", "name": "Gast", "macs": list(macs.values())}]
+    await entry.runtime_data.save_config({**SETTINGS, "guests": guests})
+    await clock(1)
+    assert entry.runtime_data.snapshot()["guests"][0]["device"] == "eins"
+    updates = []
+    async_dispatcher_connect(world, SIGNAL_UPDATE, lambda: updates.append(1))
+    seen("eins", False)
+    await world.async_block_till_done()
+    assert updates == [1]
+    assert entry.runtime_data.snapshot()["guests"][0]["device"] == "zwei"
 
 
 async def test_visitor_is_found_by_the_address_in_the_network(clock, world, entry):
@@ -998,6 +1037,7 @@ async def test_visitor_is_found_by_the_address_in_the_network(clock, world, entr
     assert world.states.get("binary_sensor.iqhome_gast_da").state == "on"
     snapshot = entry.runtime_data.snapshot()
     assert snapshot["guest"]["why"] == "Gast ist da"
+    assert snapshot["guests"][0]["device"] == "handy-12"
     assert snapshot["found"]["network"] == [
         {
             "mac": "aa:bb:cc:00:11:22", "entity_id": "device_tracker.handy_12",
