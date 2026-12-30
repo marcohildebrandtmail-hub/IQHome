@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DESIGN_CSS } from "../../custom_components/iqhome/frontend/iqhome-design.js";
 import { renderAppSwitch } from "../../custom_components/iqhome/frontend/iqhome-navigation.js";
 
 // Enough DOM to check the real navigation events and node identity during loading.
@@ -47,4 +48,11 @@ test("only installed companions are shown and a custom path wins", (t) => {
   assert.deepEqual(visits, ["/licht"]);
   renderAppSwitch(box, "iqhome", { iqhome: {} }, {}, go);
   assert.deepEqual(box.children, []);
+});
+
+// Regression: with top: 0 the bar slid under the phone's status bar on scroll.
+test("the bar stays below the phone's status bar while scrolling", () => {
+  const rule = (selector) => DESIGN_CSS.split(`\n${selector} {`)[1].split("}")[0];
+  assert.match(rule("#iq-nav"), /\btop: var\(--safe-area-inset-top, 0px\)/);
+  assert.match(rule("#iq-nav::before"), /\bheight: var\(--safe-area-inset-top, 0px\)/);
 });

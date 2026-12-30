@@ -36,10 +36,16 @@ h1, h2, h3, h4, p { margin: 0; }
 .wrap { max-width: 1200px; margin: 0 auto; padding-inline: clamp(14px, 3.5cqi, 40px); }
 .wrap { padding-block: 24px calc(12px + env(safe-area-inset-bottom, 0px)); }
 #iq-content { min-height: calc(100vh - 190px); padding-bottom: 60px; }
+/* The page scrolls behind the phone's status bar. HA's own padding only keeps
+   the bar clear of it at the very top, so it has to stop there as well. */
 #iq-nav {
-  position: sticky; top: 0; z-index: 10;
+  position: sticky; top: var(--safe-area-inset-top, 0px); z-index: 10;
   background: var(--iq-surface);
   border-bottom: 1px solid var(--iq-line);
+}
+#iq-nav::before {
+  content: ""; position: absolute; inset: auto 0 100%;
+  height: var(--safe-area-inset-top, 0px); background: inherit;
 }
 .iq-logo {
   display: inline-grid; place-items: center; flex: none;
@@ -50,7 +56,7 @@ h1, h2, h3, h4, p { margin: 0; }
 
 .tabs {
   display: flex; align-items: stretch; gap: clamp(12px, 2.3cqi, 30px);
-  margin: 0 0 24px; border-bottom: 1px solid var(--iq-line); scroll-margin-top: 80px;
+  margin: 0 0 24px; border-bottom: 1px solid var(--iq-line); scroll-margin-top: calc(80px + var(--safe-area-inset-top, 0px));
 }
 .tab {
   appearance: none; border: none; border-bottom: 3px solid transparent; background: transparent;
