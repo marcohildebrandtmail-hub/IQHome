@@ -6,7 +6,7 @@ import { bindForm } from "./iqhome-form.js";
 import {
   HISTORY_CSS, bindCompare, bindLog, refreshLog, renderCompare, renderLog,
 } from "./iqhome-history.js";
-import { RULES_CSS, bindRules, renderRules } from "./iqhome-rules.js";
+import { RULES_CSS, bindRules, refreshRules, renderRules } from "./iqhome-rules.js";
 import { START_CSS, bindStart, checkAlarmTarget, renderStart, tickStart } from "./iqhome-start.js";
 import {
   callSave, clone, escapeHtml, icon, liveSubscription, rememberFocus, restoreFocus,
@@ -20,7 +20,7 @@ const PANEL_TAG = `iqhome-panel-${FRONTEND_VERSION.replaceAll(".", "-")}`;
 const TABS = {
   start: { name: "Start", icon: "mdi:home-heart", render: renderStart, bind: bindStart },
   devices: { name: "Geräte", icon: "mdi:power-plug-outline", render: renderDevices, bind: bindDevices, form: true },
-  rules: { name: "Regeln", icon: "mdi:tune-variant", render: renderRules, bind: bindRules, form: true },
+  rules: { name: "Regeln", icon: "mdi:tune-variant", render: renderRules, bind: bindRules, refresh: refreshRules, form: true },
   compare: { name: "Vergleich", icon: "mdi:compare", render: renderCompare, bind: bindCompare },
   log: { name: "Protokoll", icon: "mdi:history", render: renderLog, bind: bindLog },
 };
@@ -109,6 +109,7 @@ class IQHomePanel extends HTMLElement {
       this._render();
     } else if (TABS[this._tab].form) {
       if (!this._dirty && before.revision !== state.revision) this._render();
+      else TABS[this._tab].refresh?.(this);
     } else if (this._tab === "log") {
       refreshLog(this);
     } else if (!checkAlarmTarget(this) ||

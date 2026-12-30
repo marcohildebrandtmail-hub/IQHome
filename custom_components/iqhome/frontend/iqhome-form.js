@@ -104,6 +104,16 @@ export function box(panel, key, { icon: name, title, meta, body }) {
     <div class="box-body">${panel._open.has(key) ? body() : ""}</div></details>`;
 }
 
+/** One kind of sign of a person: what is chosen and what it says now. Opens to change it. */
+export function signRow(panel, key, { icon: name, title, value, note = "", live, body }) {
+  const open = panel._open.has(key);
+  return `<details class="sign-row" data-box="${escapeHtml(key)}" ${open ? "open" : ""}>
+    <summary>${icon(name)}<span class="box-title"><span class="meta">${escapeHtml(title)}</span><strong>${escapeHtml(value)}</strong>
+      ${note && !open ? `<span class="meta">${escapeHtml(note)}</span>` : ""}</span>${live}
+      <ha-icon class="box-arrow" icon="mdi:chevron-down"></ha-icon></summary>
+    <div class="sign-body">${open ? body() : ""}</div></details>`;
+}
+
 function fillPicker(panel, el) {
   const { picker: path, kind, domains } = el.dataset;
   const value = getPath(panel._draft, path);

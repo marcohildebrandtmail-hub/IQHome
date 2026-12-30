@@ -68,7 +68,7 @@ LABELS = {
     # persons, cars, children, groups
     "id": "Kennung",
     "name": "Name",
-    "device_name": "Name des Handys",
+    "device_name": "Handy",
     "phones": "Handys",
     "macs": "Adresse im WLAN",
     "network_signs": "Sensor im WLAN",

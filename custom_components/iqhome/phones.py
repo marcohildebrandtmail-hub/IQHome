@@ -98,6 +98,34 @@ def _is_position(hass: HomeAssistant, entity_id: str) -> bool:
 
 
 @callback
+def adopt_phones(hass: HomeAssistant, config: Configuration) -> list[str]:
+    """Choose the phone itself where only single sensors of it were chosen.
+
+    Version 0.1 knew nothing else. IQHome finds the same sensors through the phone, so only
+    those are taken out that it really uses. Returns the names of the changed persons.
+    """
+    changed = []
+    entities = er.async_get(hass)
+    for person in config.everybody():
+        if person.phones:
+            continue
+        for key in ("wifi_entity", "router_entity", "location_entity"):
+            entity_id = getattr(person, key)
+            entry = entities.async_get(entity_id) if entity_id else None
+            if entry is None or entry.platform != APP or entry.device_id is None:
+                continue
+            phone = _phone(hass, entry.device_id)
+            if phone is None or entity_id not in phone.entities():
+                continue
+            if entry.device_id not in person.phones:
+                person.phones.append(entry.device_id)
+            setattr(person, key, "")
+        if person.phones:
+            changed.append(person.name)
+    return changed
+
+
+@callback
 def find_sources(hass: HomeAssistant, config: Configuration) -> dict[str, Sources]:
     entities = er.async_get(hass)
     network = {item["mac"]: item for item in network_devices(hass)}

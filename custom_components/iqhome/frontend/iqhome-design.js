@@ -147,6 +147,17 @@ details[open] > summary .box-arrow { transform: rotate(180deg); }
 .sub { border: 1px solid var(--iq-line); border-radius: 13px; padding: 14px; margin-bottom: 10px; }
 .sub-head { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 12px; }
 .sub-head .field { flex: 1; }
+details.sign-row { border-radius: 11px; background: var(--iq-soft); margin-top: 6px; }
+details.sign-row > summary { list-style: none; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 10px 8px 14px; }
+details.sign-row > summary::-webkit-details-marker { display: none; }
+details.sign-row > summary > ha-icon:first-child { color: var(--iq-link); flex: none; }
+.sign-row .box-title .meta { display: block; font-size: 12px; }
+.sign-row .box-title strong { font-size: 14px; overflow-wrap: anywhere; }
+.sign-body { padding: 0 14px 14px; }
+.sign-body > .meta { margin-bottom: 10px; }
+.sign-body .entity { background: var(--iq-surface); }
+.sign-body input:not([type="checkbox"]), .sign-body select { background: var(--iq-surface); }
+details.sign-row:not([open]) > .sign-body { display: none; }
 
 .checks { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; }

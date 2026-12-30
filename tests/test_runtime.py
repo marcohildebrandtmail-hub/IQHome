@@ -989,6 +989,44 @@ async def test_settings_of_the_first_version_find_the_phone(clock, world, entry,
     assert (second.wifi, second.location) == ("", "device_tracker.handy_geheim")
 
 
+async def test_single_sensors_become_the_whole_phone(world, entry, phone, hass_storage):
+    """At the next start. What does not belong to the phone stays, and so does everybody else."""
+    note = "Handys sind jetzt als Ganzes zugeordnet, nicht mehr als einzelne Sensoren"
+    anna = {
+        "id": "anna", "name": "Anna", "wifi_entity": "sensor.handy_wifi_connection",
+        "router_entity": "sensor.handy_wifi_bssid", "location_entity": "sensor.anna_weit",
+    }
+    kim = {"id": "kim", "name": "Kim", "location_entity": "device_tracker.handy_geheim"}
+    settings = {**SETTINGS, "persons": [anna, SETTINGS["persons"][1]], "guests": [kim]}
+    world.states.async_set("sensor.handy_wifi_connection", "Heimnetz")
+    await entry.runtime_data.save_config(settings)
+    before = entry.runtime_data.sources
+    assert texts(entry, "system").count(note) == 0
+
+    assert await restarted(world, entry) is ConfigEntryState.LOADED
+    runtime = entry.runtime_data
+    (anna, ben), (kim,) = runtime.config.persons, runtime.config.guests
+    assert (anna.phones, anna.wifi_entity) == ([phone.id], "")
+    # This one is off in the app, so the phone does not bring it along. The distance neither.
+    assert anna.router_entity == "sensor.handy_wifi_bssid"
+    assert anna.location_entity == "sensor.anna_weit"
+    assert (kim.phones, kim.location_entity) == ([phone.id], "")
+    assert (ben.phones, ben.wifi_entity) == ([], "sensor.ben_wifi")
+    # The same phone comes first, as before.
+    for who in ("anna", "kim"):
+        assert runtime.sources[who].phones[0] == before[who].phones[0]
+        assert before[who].entities() == runtime.sources[who].entities()
+    assert [e["why"] for e in runtime.journal.entries if e["text"] == note] == ["Anna und Kim"]
+    saved = hass_storage["iqhome.configuration"]["data"]
+    assert saved["persons"][0]["phones"] == [phone.id]
+    # The settings from before can still be chosen.
+    versions = hass_storage["iqhome.versions"]["data"]["versions"]
+    assert versions[1]["config"]["persons"][0]["wifi_entity"] == "sensor.handy_wifi_connection"
+
+    assert await restarted(world, entry) is ConfigEntryState.LOADED
+    assert texts(entry, "system").count(note) == 1
+
+
 async def test_a_distance_does_not_name_a_phone(world, entry, phone):
     """Only what belongs to a phone tells its name, a typed name always wins."""
     er.async_get(world).async_get_or_create(

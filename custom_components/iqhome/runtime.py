@@ -43,7 +43,14 @@ from .const import (
 )
 from .devices import Bundle, DeviceWatch
 from .models import Configuration, Person, Sign
-from .phones import LABELS, app_phones, find_sources, network_devices, paired_devices
+from .phones import (
+    LABELS,
+    adopt_phones,
+    app_phones,
+    find_sources,
+    network_devices,
+    paired_devices,
+)
 from .presence import PersonSignals, evidence
 from .settings import ConflictError, check, combine
 from .signals import Network, Sources, any_sign, build_signals, read_old_state, unusable
@@ -105,6 +112,7 @@ class IQHomeRuntime:
     async def start(self) -> None:
         self.config, memory, self.journal, self.comparison = await self.store.async_load()
         await self._names_to_settings(memory)
+        await self._sensors_to_phones()
         self.engine = brain.Engine(self.config, memory)
         if self.hass.state is not CoreState.running:
             self._restored_until = float("inf")
@@ -120,6 +128,15 @@ class IQHomeRuntime:
                 "system",
                 "Gelernte WLAN-Namen stehen jetzt unter „Regeln“",
                 "Bitte einmal ansehen, ob alle euch gehören",
+            )
+
+    async def _sensors_to_phones(self) -> None:
+        if names := adopt_phones(self.hass, self.config):
+            await self.store.async_save_config(self.config)
+            self._log(
+                "system",
+                "Handys sind jetzt als Ganzes zugeordnet, nicht mehr als einzelne Sensoren",
+                brain.join_names(names),
             )
 
     async def _begin(self, _hass: HomeAssistant) -> None:
